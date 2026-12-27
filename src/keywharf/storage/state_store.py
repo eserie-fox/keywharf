@@ -8,7 +8,7 @@ from pathlib import Path
 
 from keywharf.config.resolver import ResolvedManagerConfig
 from keywharf.domain.errors import KeywharfError
-from keywharf.domain.models import STATE_SCHEMA_VERSION, LocalState
+from keywharf.domain.models import LocalState
 from keywharf.storage.json_store import read_json_object
 
 
@@ -29,18 +29,13 @@ def load_state(config: ResolvedManagerConfig, *, allow_missing: bool = True) -> 
 
     payload = read_json_object(path)
     try:
-        state = LocalState.from_dict(payload)
+        return LocalState.from_dict(payload)
     except ValueError as exc:
         raise KeywharfError(f"Invalid state file at {path}: {exc}") from exc
-
-    state.selected_hosts.sort(key=lambda current: current.server_name)
-    return state
 
 
 def save_state(config: ResolvedManagerConfig, state: LocalState) -> None:
     try:
-        if state.version != STATE_SCHEMA_VERSION:
-            raise ValueError("Only v2 state may be saved")
         payload = LocalState.from_dict(state.to_dict()).to_dict()
     except ValueError as exc:
         raise KeywharfError(f"Invalid state: {exc}") from exc

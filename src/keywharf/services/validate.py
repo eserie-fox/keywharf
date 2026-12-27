@@ -7,15 +7,15 @@ from keywharf.domain.errors import KeywharfError
 from keywharf.domain.models import HostDefinition
 from keywharf.domain.results import ValidationResult
 from keywharf.services.host_definitions import (
+    build_host_config_from_selection,
     collect_incomplete_host_errors,
     incomplete_host_guidance,
     load_host_definition_list,
     validate_host_repo_structure,
-    validate_selection,
 )
 from keywharf.services.host_repo_setup import missing_host_repo_config_message
 from keywharf.services.install_include import detect_include
-from keywharf.services.managed_hosts import load_managed_hosts
+from keywharf.services.managed_hosts import identity_sources_by_target, load_managed_hosts
 from keywharf.storage.state_store import load_state
 
 
@@ -53,10 +53,19 @@ def validate_workspace(config: ResolvedManagerConfig) -> ValidationResult:
         errors.append(f"Current managed config could not be parsed: {exc}")
 
     if state is not None and host_definition_map is not None:
+        selected_hosts = []
         for selection in state.selected_hosts:
             if selection.server_name in incomplete_hosts:
                 continue
-            errors.extend(validate_selection(host_definition_map, selection))
+            try:
+                _, host = build_host_config_from_selection(config, host_definition_map, selection)
+                selected_hosts.append(host)
+            except KeywharfError as exc:
+                errors.extend(str(exc).splitlines())
+        try:
+            identity_sources_by_target(selected_hosts)
+        except KeywharfError as exc:
+            errors.append(str(exc))
 
     warnings.extend(_collect_workspace_warnings(config, state=state, current_hosts=current_hosts))
     return ValidationResult(

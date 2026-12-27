@@ -135,7 +135,7 @@ Keep generated noise out of the repository:
 
 ## Explicit SSH Name Verification
 
-Focused alias coverage: `uv run pytest tests/test_aliases.py`. This exercises CLI CRUD, state v1/v2,
+Run `uv run pytest tests/test_aliases.py tests/test_multiple_selections.py` for CLI CRUD, v2 state,
 interactive cancellation, repeated sudo argument reconstruction (without executing sudo), ownership
 round trips, disjoint name changes, and managed replacement failure safety. The disposable CLI flow
 creates a shell, adds endpoint/authentication, selects both names, renders/applies, inspects status,
@@ -156,5 +156,5 @@ Python 3.11. A local Linux pass does not establish results on the other platform
 For packaging checks, build both sdist and wheel, install the wheel into an isolated environment,
 and run initialization outside the source checkout. Verify package JSON/Jinja resources, v2 initial
 state, and CLI help. Redirect `ssh_dir`, host repo, state, managed config, and managed keys into a
-temporary workspace; always pass its explicit path. Exercise v1 read-only normalization followed by
-a successful select/deselect write. Do not let smoke tests discover a real workspace or SSH directory.
+temporary workspace and always pass its explicit path. Check that multiple selections survive a
+round trip and removing one leaves the other usable. Never discover a real workspace or SSH directory.

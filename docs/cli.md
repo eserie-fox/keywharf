@@ -72,8 +72,8 @@ keywharf --workspace <path> install-include
 | `repo host endpoint add/update/remove` | edit endpoint options only | yes |
 | `repo host auth list/show` | inspect named authentication options for one host | no |
 | `repo host auth add/update/remove` | edit authentication options only | yes |
-| `select` | upsert one desired selection from the host repo into state | yes |
-| `deselect` | remove one desired selection from state | yes |
+| `select` | select a group of SSH names or add a separate group with `--add` | yes |
+| `deselect` | remove one enabled SSH name or all selections for a server | yes |
 | `validate` | validate config, host repo, state, and include warnings | no |
 | `render` | preview the desired managed SSH config | no |
 | `apply` | validate, render, copy keys, replace managed config | yes |
@@ -202,14 +202,38 @@ keywharf repo host update demo-node-01 --alias dev
 keywharf repo host update demo-node-01 --clear-aliases
 ```
 
-Repeated `--name` **replaces** the enabled set. Duplicate, malformed, or undeclared names fail
+For a single selection, repeated `--name` **replaces** the enabled set. Duplicate, malformed, or undeclared names fail
 before saving. Without `--name`, noninteractive first selection enables only `ServerName`, and
 reselection preserves the enabled set, including when endpoint/authentication choices change.
 In a terminal, multiple available names produce a numbered multi-selection prompt accepting
 comma-separated numbers. Enter accepts the canonical-only or previous selection default. Explicit
 names or a single available name suppress this prompt. Cancellation/EOF leaves state unchanged.
-A stale enabled name requires explicit `--name` replacement, even in an interactive terminal.
+Remove a stale name using `deselect <server> --name <old-name>` or replace the single selection.
 Endpoint/authentication singleton and noninteractive ambiguity rules remain unchanged.
+
+### Multiple selections for a server
+
+Declare the names and connection options in the host repo first. Each selection creates a separate
+SSH block. An alias can use a different address, port, user, or key from the canonical name.
+
+```bash
+keywharf select demo-node-01 --name demo-node-01 --name dev --endpoint direct --auth developer
+keywharf select demo-node-01 --add --name alternate --endpoint second --auth developer
+keywharf local show demo-node-01 --json
+keywharf render
+keywharf apply
+```
+
+- `--add` requires at least one explicit `--name`. All names must be declared and unused.
+  Repeating the exact same selection is safe. Any other overlap fails before the state write.
+- With several groups, specify every name in one existing group without `--add` to update its
+  endpoint or authentication. Omitting the names or combining names across groups fails.
+- `deselect demo-node-01 --name alternate` drops one name. An empty group disappears.
+  `deselect demo-node-01` removes all groups for this server. Run `apply` to update the fragment.
+- `local list` reports one status per block. `local show <server> --json` returns `server_name`
+  and a `blocks` array, even for one block. Each entry includes `desired_block` and `current_block`.
+
+### Editing aliases
 
 On host add, omitted `--alias` means no aliases. On update, omission preserves aliases, repeated
 `--alias` replaces them, and `--clear-aliases` empties them. Replacement and clearing conflict.
@@ -224,5 +248,5 @@ single `name` field. Human repo views show available aliases; local views show e
 The read-only convenience facades return the same shapes as their canonical commands. Repeated
 `--name` and `--alias` survive sudo reconstruction as separate options.
 
-See [configuration](configuration.md#state-upgrade-and-coordinated-rollout) for v1 conversion,
-state-write timing, rename consequences, and software-first rollout/downgrade limitations.
+See [configuration](configuration.md#state-upgrade-and-coordinated-rollout) for workspace
+requirements, state writes, and canonical renames.

@@ -88,7 +88,8 @@ def test_apply_preserves_existing_managed_config_when_key_copy_fails(
     )
     write_managed_ssh_config(
         config.managed_config_path,
-        "# This file is managed by keywharf\n\nHost stable\n  HostName stable.example.com\n",
+        "# This file is managed by keywharf\n\n"
+        "# keywharf-owner: stable\nHost stable\n  HostName stable.example.com\n",
     )
     before = config.managed_config_path.read_text(encoding="utf-8")
 
@@ -113,7 +114,8 @@ def test_apply_rejects_empty_state_when_managed_output_exists(tmp_path: Path) ->
     write_state_file(config.state_path, payload=state_payload())
     write_managed_ssh_config(
         config.managed_config_path,
-        "# This file is managed by keywharf\n\nHost stale\n  HostName stale.example.com\n",
+        "# This file is managed by keywharf\n\n"
+        "# keywharf-owner: stale\nHost stale\n  HostName stale.example.com\n",
     )
 
     with pytest.raises(KeywharfError):
@@ -130,7 +132,8 @@ def test_apply_allow_empty_can_clear_non_empty_managed_output(tmp_path: Path) ->
     write_state_file(config.state_path, payload=state_payload())
     write_managed_ssh_config(
         config.managed_config_path,
-        "# This file is managed by keywharf\n\nHost stale\n  HostName stale.example.com\n",
+        "# This file is managed by keywharf\n\n"
+        "# keywharf-owner: stale\nHost stale\n  HostName stale.example.com\n",
     )
 
     result = apply_selected_state(config, allow_empty=True)

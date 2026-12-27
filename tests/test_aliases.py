@@ -325,27 +325,31 @@ def test_canonical_rename_does_not_resolve_old_reference_through_alias(workspace
     assert load_state(config).get(SERVER) is not None
 
 
-@pytest.mark.parametrize("version", [1, None])
-def test_v1_boundary_preserves_choices_and_read_only_bytes(workspace, version):
+def test_state_preserves_choices_and_read_only_bytes(workspace):
     config = workspace[1]
     other = definition()
     other.update(ServerName="other-node", Aliases=[])
     write_json(config.host_repo_path / "config.json", [definition(), other])
     payload = {
+        "version": 2,
         "selected_hosts": [
-            {"server_name": SERVER, "endpoint_name": "direct", "authentication_name": "developer"},
-            {"server_name": "other-node", "endpoint_name": None, "authentication_name": None},
-        ]
+            {
+                "server_name": SERVER,
+                "host_names": [SERVER],
+                "endpoint_name": "direct",
+                "authentication_name": "developer",
+            },
+            {
+                "server_name": "other-node",
+                "host_names": ["other-node"],
+                "endpoint_name": None,
+                "authentication_name": None,
+            },
+        ],
     }
-    if version is not None:
-        payload["version"] = version
     write_json(config.state_path, payload)
     before = snapshot(workspace[0])
-    converted = load_state(config)
-    assert converted.version == 2
-    assert converted.get(SERVER).host_names == [SERVER]
-    assert converted.get("other-node").endpoint_name is None
-    assert converted.get("other-node").authentication_name is None
+    assert load_state(config).to_dict() == payload
     for args in [
         ("render", "--json"),
         ("validate", "--json"),
@@ -364,7 +368,7 @@ def test_v1_boundary_preserves_choices_and_read_only_bytes(workspace, version):
     assert saved["version"] == 2
     assert saved["selected_hosts"][0]["host_names"] == ["dev"]
     retained = saved["selected_hosts"][1]
-    assert retained == {**payload["selected_hosts"][1], "host_names": ["other-node"]}
+    assert retained == payload["selected_hosts"][1]
 
 
 @pytest.mark.parametrize(
@@ -376,6 +380,8 @@ def test_v1_boundary_preserves_choices_and_read_only_bytes(workspace, version):
             for value in [None, [], "dev", [1], ["dev", "dev"]]
         ],
         {"version": 1, "selected_hosts": [{"server_name": SERVER, "host_names": [SERVER]}]},
+        {"version": 1, "selected_hosts": [{"server_name": SERVER}]},
+        {"selected_hosts": [{"server_name": SERVER}]},
         {"selected_hosts": [{"server_name": SERVER, "host_names": [SERVER]}]},
         *[{"version": version, "selected_hosts": []} for version in [3, 99, None, "2", 2.0, True]],
     ],
@@ -405,12 +411,13 @@ def test_state_replace_failure_keeps_previous_bytes(workspace, monkeypatch):
     assert not config.state_path.with_name("state.json.tmp").exists()
 
 
-def test_managed_roundtrip_legacy_new_and_windows_paths():
-    legacy = (
-        "# This file is managed by keywharf\r\n# human\r\nHost Demo_NODE.test\r\n"
+def test_managed_roundtrip_with_windows_paths():
+    content = (
+        "# This file is managed by keywharf\r\n# human\r\n"
+        "# keywharf-owner: Demo_NODE.test\r\nHost Demo_NODE.test\r\n"
         "\tHostName 192.0.2.10\r\n\tIdentityFile C:\\ssh\\keys\\test\r\n"
     )
-    host = parse_ssh_config(legacy)[0]
+    host = parse_ssh_config(content)[0]
     assert host.server_name == "Demo_NODE.test"
     assert host.host_names == ["Demo_NODE.test"]
     assert host.authentication.identity_file == "C:/ssh/keys/test"
@@ -564,7 +571,9 @@ def test_cli_complete_disposable_flow_and_views(workspace):
                 second = invoke(workspace, *facade, *flags)
                 assert first.exit_code == second.exit_code == 0
                 assert first.output == second.output
-        result = json.loads(invoke(workspace, "show", "local", SERVER, "--json").output)
+        (result,) = json.loads(invoke(workspace, "show", "local", SERVER, "--json").output)[
+            "blocks"
+        ]
         assert result["status"] == "applied"
         assert result["current_host"]["server_name"] == SERVER
         assert result["current_host"]["host_names"] == names
@@ -677,19 +686,25 @@ def test_missing_state_read_only_commands_do_not_create_it(workspace):
     assert snapshot(workspace[0]) == before
 
 
-def test_v1_deselect_writes_v2_for_all_retained_entries(workspace):
+def test_deselect_preserves_unrelated_entries(workspace):
     config = workspace[1]
     write_json(
         config.state_path,
         {
-            "version": 1,
+            "version": 2,
             "selected_hosts": [
                 {
                     "server_name": SERVER,
+                    "host_names": [SERVER],
                     "endpoint_name": "direct",
                     "authentication_name": "developer",
                 },
-                {"server_name": "other-node", "endpoint_name": None, "authentication_name": None},
+                {
+                    "server_name": "other-node",
+                    "host_names": ["other-node"],
+                    "endpoint_name": None,
+                    "authentication_name": None,
+                },
             ],
         },
     )

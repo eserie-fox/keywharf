@@ -19,6 +19,21 @@ def load_selected_state(config: ResolvedManagerConfig) -> LocalState:
     return load_state(config)
 
 
+def previous_selection(
+    state: LocalState, server_name: str, host_names: list[str] | None, *, add: bool
+) -> SelectedHostState | None:
+    if host_names is not None:
+        return None
+    if add:
+        raise KeywharfError("--add requires at least one explicit --name.")
+    if len(state.for_server(server_name)) > 1:
+        raise KeywharfError(
+            f"Multiple selections for '{server_name}'. Pass --name for each name "
+            "of the group to update, or use --add with a new name."
+        )
+    return state.get(server_name)
+
+
 def select_host(
     config: ResolvedManagerConfig,
     host_definitions: dict[str, HostDefinition],
@@ -27,12 +42,13 @@ def select_host(
     endpoint_name: str | None = None,
     authentication_name: str | None = None,
     host_names: list[str] | None = None,
+    add: bool = False,
 ) -> tuple[LocalState, SelectedHostState]:
     validation = validate_host_repo_structure(config, list(host_definitions.values()))
     if validation.errors:
         raise KeywharfError("\n".join(validation.errors))
     state = load_state(config)
-    previous = state.get(server_name)
+    previous = previous_selection(state, server_name, host_names, add=add)
     enabled = (
         host_names
         if host_names is not None
@@ -49,7 +65,10 @@ def select_host(
         raise KeywharfError(str(exc)) from exc
     resolve_selection(host_definitions, selection)
 
-    state.upsert(selection)
+    try:
+        state.upsert(selection, add=add)
+    except ValueError as exc:
+        raise KeywharfError(str(exc)) from exc
     save_state(config, state)
     return state, selection
 
@@ -58,10 +77,13 @@ def deselect_host(
     config: ResolvedManagerConfig,
     *,
     server_name: str,
-) -> tuple[LocalState, SelectedHostState]:
+    name: str | None = None,
+) -> tuple[LocalState, list[SelectedHostState]]:
     state = load_state(config)
-    removed = state.remove(server_name)
-    if removed is None:
+    removed = state.remove(server_name, name=name)
+    if not removed:
+        if name is not None:
+            raise KeywharfError(f"SSH name '{name}' is not enabled for '{server_name}'.")
         raise KeywharfError(f"Host '{server_name}' is not selected in local state.")
     save_state(config, state)
     return state, removed

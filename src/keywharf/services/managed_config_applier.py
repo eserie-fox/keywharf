@@ -43,8 +43,7 @@ def apply_managed_config(
     backup: bool = True,
 ) -> Path:
     validate_managed_config(content)
-    # Text reads normalize platform newlines. Semantic equality alone would miss
-    # legacy blocks that still need canonical ownership metadata written.
+    # Text reads normalize platform newlines. Preserve the rendered layout.
     if read_managed_config(config) != content:
         write_managed_config(config, content, backup=backup)
     return config.managed_config_path

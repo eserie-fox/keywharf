@@ -187,8 +187,8 @@ def build_selection_warnings(
         ):
             warnings.append(
                 f"Local state still enables removed aliases for '{target_server_name}'. "
-                f"Run 'keywharf select {target_server_name} --name <declared-name>' "
-                "with an explicit replacement set."
+                f"Run 'keywharf deselect {target_server_name} --name <removed-alias>' "
+                "for each removed name, then select any replacements."
             )
         if removed_server_name is not None and selection.server_name == removed_server_name:
             warnings.append(

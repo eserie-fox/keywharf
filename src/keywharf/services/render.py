@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import filecmp
-from pathlib import Path
 
 from keywharf.config.resolver import ResolvedManagerConfig
 from keywharf.domain.errors import KeywharfError
@@ -17,7 +16,7 @@ from keywharf.services.host_definitions import (
 )
 from keywharf.services.host_repo_setup import missing_host_repo_config_message
 from keywharf.services.managed_config_renderer import render_managed_config
-from keywharf.services.managed_hosts import load_managed_hosts
+from keywharf.services.managed_hosts import identity_sources_by_target, load_managed_hosts
 from keywharf.services.validate import collect_workspace_warnings
 from keywharf.storage.ssh_files import list_managed_key_files
 from keywharf.storage.state_store import load_state
@@ -45,8 +44,6 @@ def render_selected_state(config: ResolvedManagerConfig) -> RenderResult:
 
     resolved_selections = []
     desired_hosts = []
-    planned_key_copies: list[ManagedKeyCopyPlan] = []
-    desired_key_targets: set[Path] = set()
 
     for selection in state.selected_hosts:
         resolved, host = build_host_config_from_selection(
@@ -57,38 +54,25 @@ def render_selected_state(config: ResolvedManagerConfig) -> RenderResult:
         resolved_selections.append(resolved)
         desired_hosts.append(host)
 
-        source_identity = host.get_ssh_original_identity_file()
-        target_identity = host.get_ssh_identity_file()
-        if source_identity and target_identity:
-            source_path = Path(source_identity).expanduser().resolve()
-            target_path = Path(target_identity).expanduser().resolve()
-            desired_key_targets.add(target_path)
-            if not target_path.exists() or not filecmp.cmp(source_path, target_path, shallow=False):
-                planned_key_copies.append(
-                    ManagedKeyCopyPlan(
-                        source=source_path,
-                        target=target_path,
-                    )
-                )
+    desired_key_targets = identity_sources_by_target(desired_hosts)
+    planned_key_copies = [
+        ManagedKeyCopyPlan(source=source, target=target)
+        for target, source in desired_key_targets.items()
+        if not target.exists() or not filecmp.cmp(source, target, shallow=False)
+    ]
 
     existing_key_targets = {
         config.managed_keys_dir / relative_path
         for relative_path in list_managed_key_files(config.managed_keys_dir)
     }
     planned_key_deletes = sorted(
-        existing_key_targets - desired_key_targets,
+        existing_key_targets - desired_key_targets.keys(),
         key=lambda item: item.as_posix(),
     )
 
-    desired_hosts.sort(key=lambda host: host.server_name or "")
     content = render_managed_config(desired_hosts)
-    current_hosts.sort(key=lambda host: host.server_name or "")
     state_names = {item.server_name for item in state.selected_hosts}
-    orphaned_hosts = sorted(
-        host.server_name
-        for host in current_hosts
-        if host.server_name and host.server_name not in state_names
-    )
+    orphaned_hosts = sorted({host.server_name for host in current_hosts} - state_names)
 
     return RenderResult(
         content=content,

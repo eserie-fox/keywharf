@@ -18,6 +18,7 @@ from keywharf.commands.context import get_host_definitions, get_manager_config
 from keywharf.services.selections import (
     analyze_select_root_requirements,
     load_selected_state,
+    previous_selection,
     select_host,
 )
 
@@ -46,7 +47,12 @@ def register(app: typer.Typer) -> None:
             ),
         ),
         names: list[str] | None = typer.Option(
-            None, "--name", help="Enable this literal SSH name; repeat to replace the enabled set."
+            None,
+            "--name",
+            help="Enable a literal SSH name. Repeat for every name in the selection.",
+        ),
+        add: bool = typer.Option(
+            False, "--add", help="Add a separate selection with new --name values."
         ),
         sudo: bool = typer.Option(
             False,
@@ -78,7 +84,9 @@ def register(app: typer.Typer) -> None:
             host_definitions,
             server_name=server_name,
             requested_names=names or None,
-            previous=load_selected_state(config).get(server_name),
+            previous=previous_selection(
+                load_selected_state(config), server_name, names or None, add=add
+            ),
         )
         endpoint_name, authentication_name = complete_selection_names(
             host_definitions,
@@ -93,6 +101,7 @@ def register(app: typer.Typer) -> None:
             endpoint_name=endpoint_name,
             authentication_name=authentication_name,
             host_names=host_names,
+            add=add,
         )
         typer.echo(
             f"Selected '{selection.server_name}' in local state. "

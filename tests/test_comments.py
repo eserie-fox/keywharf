@@ -198,7 +198,7 @@ def test_multiline_comments_stay_in_sync_and_real_edits_are_materialized(workspa
     assert apply_selected_state(config).changed
     result = invoke(config, "local", "show", SERVER, "--json")
     assert result.exit_code == 0, result.output
-    status = json.loads(result.output)
+    (status,) = json.loads(result.output)["blocks"]
     assert status["status"] == "applied"
     assert render_selected_state(config).in_sync
     for field in LOCATIONS:
@@ -240,20 +240,17 @@ def test_second_apply_does_not_replace_backup_or_touch_keys(workspace, monkeypat
     assert snapshot(config) == before
 
 
-def test_legacy_fragment_rewrite_is_reported_even_when_semantically_in_sync(workspace):
+def test_ownerless_fragment_is_rejected_without_overwriting_it(workspace):
     config = workspace
     select_host(config, load_host_definition_map(config), server_name=SERVER, host_names=[SERVER])
     apply_selected_state(config)
     original = config.managed_config_path.read_text(encoding="utf-8")
-    legacy = original.replace(f"# keywharf-owner: {SERVER}\n", "")
-    config.managed_config_path.write_text(legacy, encoding="utf-8")
-    assert render_selected_state(config).in_sync
+    ownerless = original.replace(f"# keywharf-owner: {SERVER}\n", "")
+    config.managed_config_path.write_text(ownerless, encoding="utf-8")
     before = snapshot(config)
-    assert apply_selected_state(config, dry_run=True).changed
+    with pytest.raises(KeywharfError, match="ownership"):
+        apply_selected_state(config)
     assert snapshot(config) == before
-    assert apply_selected_state(config).changed
-    assert config.managed_config_path.read_text(encoding="utf-8") == original
-    assert not apply_selected_state(config).changed
 
 
 FORBIDDEN = ["keywharf-owner: other-node", "first\n\t KeYwHaRf-OwNeR: other-node"]
