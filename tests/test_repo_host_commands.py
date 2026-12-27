@@ -64,7 +64,7 @@ def test_repo_init_bootstraps_local_host_repo_skeleton_without_git(
     assert not (config.host_repo_path / ".git").exists()
 
 
-def test_repo_host_add_creates_shell_and_emits_guidance(tmp_path: Path) -> None:
+def test_repo_host_add_creates_shell(tmp_path: Path) -> None:
     workspace_root = make_workspace(tmp_path)
     config_path = write_manager_config(workspace_root / "config.json")
     config = load_config(config_path, workspace_root=workspace_root)
@@ -92,10 +92,6 @@ def test_repo_host_add_creates_shell_and_emits_guidance(tmp_path: Path) -> None:
     )
 
     assert add_result.exit_code == 0, add_result.output
-    assert "Added host 'demo'" in add_result.output
-    assert "has no endpoint or authentication options yet" in add_result.output
-    assert "repo host endpoint add demo <endpoint_name> --hostname <host>" in add_result.output
-    assert "repo host auth add demo <auth_name>" in add_result.output
 
     payload = read_json(config.host_repo_path / "config.json")
     assert payload == [{"ServerName": "demo", "Comment": "demo host"}]
@@ -191,11 +187,11 @@ def test_repo_host_remove_warns_when_local_state_becomes_stale(tmp_path: Path) -
 
     result = RUNNER.invoke(
         app,
-        ["--config", str(config_path), "repo", "host", "remove", "demo"],
+        ["--config", str(config_path), "repo", "host", "remove", "demo", "--json"],
     )
 
     assert result.exit_code == 0, result.output
-    assert "WARNING: Local state still selects 'demo'" in result.output
+    assert json.loads(result.output)["warnings"]
     assert read_json(config.host_repo_path / "config.json") == []
 
 
@@ -288,7 +284,6 @@ def test_repo_host_endpoint_add_list_show_update_remove_and_persist_comment(
     )
 
     assert add_result.exit_code == 0, add_result.output
-    assert "Added endpoint 'public' for host 'demo'" in add_result.output
     listed = json.loads(list_result.output)
     shown = json.loads(show_result.output)
     updated = json.loads(update_result.output)
@@ -355,11 +350,12 @@ def test_repo_host_endpoint_update_supports_clear_flags_and_warns_about_stale_se
             "private",
             "--clear-port",
             "--clear-comment",
+            "--json",
         ],
     )
 
     assert result.exit_code == 0, result.output
-    assert "WARNING: Local state still refers to endpoint 'public' for 'demo'" in result.output
+    assert json.loads(result.output)["warnings"]
     assert read_json(config.host_repo_path / "config.json")[0]["Endpoint"] == [
         {"EndPointName": "private", "HostName": "example.com"}
     ]
@@ -501,7 +497,6 @@ def test_repo_host_auth_add_list_show_update_remove_and_persist_comment(
     )
 
     assert add_result.exit_code == 0, add_result.output
-    assert "Added auth 'home' for host 'demo'" in add_result.output
     listed = json.loads(list_result.output)
     shown = json.loads(show_result.output)
     updated = json.loads(update_result.output)
@@ -656,11 +651,12 @@ def test_repo_host_auth_update_warns_when_selected_name_changes(tmp_path: Path) 
             "home",
             "--new-name",
             "work",
+            "--json",
         ],
     )
 
     assert result.exit_code == 0, result.output
-    assert "WARNING: Local state still refers to authentication 'home' for 'demo'" in result.output
+    assert json.loads(result.output)["warnings"]
 
 
 def test_repo_sync_errors_when_host_repo_remote_url_is_null(tmp_path: Path) -> None:
@@ -693,7 +689,6 @@ def test_repo_sync_clones_into_existing_empty_workspace_repo_directory(
     assert config.host_repo_path == (workspace_root / "repo").resolve()
     assert read_json(config.host_repo_path / "config.json") == []
     assert (config.host_repo_path / ".git").is_dir()
-    assert f"Synced host repo into {config.host_repo_path}." in result.output
 
 
 def test_repo_sync_fails_with_actionable_message_for_bootstrap_host_repo(

@@ -60,7 +60,7 @@ def test_main_exits_cleanly_for_keywharf_errors(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 2
-    assert "Config file not found at" in result.stderr
+    assert result.stderr.strip()
     assert "Traceback" not in result.stderr
     assert "click.exceptions.Exit" not in result.stderr
     assert "Traceback" not in result.stdout

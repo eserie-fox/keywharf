@@ -16,8 +16,8 @@
   validate; render/apply require only selected definitions to be complete. Preserve shared ordering.
 - Run `make check` (Ruff format, Ruff lint, pytest), `uv run mypy src/keywharf`, and relevant
   installed-package resource checks. Test aliases with `pytest tests/test_aliases.py`.
-- Test domain state and reparsed arguments, not terminal wording or serialized argument layout.
-  Keep distinct behavioral coverage; enforce invariants in code rather than explanatory comments.
+- Test domain state, parsed JSON, effective SSH configuration, and reparsed arguments.
+  Avoid replaying interactive prompts or asserting terminal text, layout, or argument positions.
 - Use synthetic fixtures and explicitly isolated workspaces with `ssh_dir` and every managed path
   redirected inside them. Never use automatic workspace discovery for development smoke tests.
 - Do not operate on real SSH keys, remote servers, DNS, private definitions, or adjacent projects.

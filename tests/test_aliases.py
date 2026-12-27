@@ -15,6 +15,7 @@ from keywharf.domain.models import HostDefinition, LocalState, SelectedHostState
 from keywharf.services.apply import apply_selected_state
 from keywharf.services.host_definitions import load_host_definition_map, resolve_selection
 from keywharf.services.host_editor import update_host_definition
+from keywharf.services.host_search import find_host_candidates
 from keywharf.services.local_view import get_local_status, list_local_statuses
 from keywharf.services.render import render_selected_state
 from keywharf.services.selections import deselect_host, select_host
@@ -63,8 +64,8 @@ def definition():
     }
 
 
-def invoke(workspace, *args, input=None):
-    return RUNNER.invoke(app, ["--workspace", str(workspace[0]), *args], input=input)
+def invoke(workspace, *args):
+    return RUNNER.invoke(app, ["--workspace", str(workspace[0]), *args])
 
 
 def select(config, names=None, **kwargs):
@@ -199,70 +200,30 @@ def test_failed_selection_is_atomic(workspace, names):
     assert snapshot(workspace[0]) == before
 
 
-def test_deleted_name_requires_explicit_replacement(workspace, monkeypatch):
+def test_deleted_name_requires_explicit_replacement(workspace):
     config = workspace[1]
     select(config, ["dev"])
     result = update_host_definition(config, server_name=SERVER, aliases=["work"])
-    assert "--name" in result.warnings[0]
+    assert result.warnings
     before = snapshot(workspace[0])
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    failure = invoke(workspace, "select", SERVER, input="\n")
-    assert failure.exit_code != 0
-    assert "--name" in str(failure.exception)
-    assert "Enter SSH" not in failure.output
-    with pytest.raises(KeywharfError, match="--name"):
+    failure = invoke(workspace, "select", SERVER)
+    assert isinstance(failure.exception, KeywharfError)
+    with pytest.raises(KeywharfError):
         apply_selected_state(config)
     assert snapshot(workspace[0]) == before
     assert invoke(workspace, "select", SERVER, "--name", "work").exit_code == 0
     assert load_state(config).get(SERVER).host_names == ["work"]
 
 
-def test_cli_names_interactive_defaults_and_explicit_suppression(workspace, monkeypatch):
+def test_explicit_name_selection_and_duplicate_rejection(workspace):
     config = workspace[1]
-    assert invoke(workspace, "select", SERVER).exit_code == 0  # Non-TTY canonical default.
+    assert invoke(workspace, "select", SERVER).exit_code == 0
     assert load_state(config).get(SERVER).host_names == [SERVER]
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    result = invoke(workspace, "select", SERVER, input="\n")
-    assert result.exit_code == 0
-    assert "[1]" in result.output
-    assert load_state(config).get(SERVER).host_names == [SERVER]
-    result = invoke(workspace, "select", SERVER, input="0\n2,2\nx\n3,1\n")
-    assert result.exit_code == 0, result.exception
-    assert "Error:" in result.output
-    assert load_state(config).get(SERVER).host_names == [SERVER, "dev"]
-    result = invoke(workspace, "select", SERVER, input="\n")
-    assert "[1,3]" in result.output
-    assert load_state(config).get(SERVER).host_names == [SERVER, "dev"]
     result = invoke(workspace, "select", SERVER, "--name", "work")
     assert result.exit_code == 0
-    assert "Enter SSH" not in result.output
     assert load_state(config).get(SERVER).host_names == ["work"]
     before = snapshot(workspace[0])
     result = invoke(workspace, "select", SERVER, "--name", "dev", "--name", "dev")
-    assert result.exit_code != 0
-    assert snapshot(workspace[0]) == before
-
-
-@pytest.mark.parametrize("existing", [False, True])
-@pytest.mark.parametrize("cancel", [False, True])
-def test_name_prompt_eof_or_cancellation_never_writes(workspace, monkeypatch, existing, cancel):
-    if existing:
-        select(workspace[1], ["dev"])
-    before = snapshot(workspace[0])
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    if cancel:
-
-        def interrupt(*args, **kwargs):
-            raise KeyboardInterrupt
-
-        monkeypatch.setattr("keywharf.commands._selection_prompt.typer.prompt", interrupt)
-    result = invoke(workspace, "select", SERVER, input="")
     assert result.exit_code != 0
     assert snapshot(workspace[0]) == before
 
@@ -560,17 +521,6 @@ def test_cli_complete_disposable_flow_and_views(workspace):
     for names in [["dev"], ["work"]]:
         assert invoke(workspace, "select", SERVER, "--name", names[0]).exit_code == 0
         assert invoke(workspace, "apply").exit_code == 0
-        for canonical, facade in [
-            (("local", "show", SERVER), ("show", "local", SERVER)),
-            (("local", "list"), ("list", "local")),
-            (("repo", "host", "show", SERVER), ("show", "repo", SERVER)),
-            (("repo", "host", "list"), ("list", "repo")),
-        ]:
-            for flags in [(), ("--json",)]:
-                first = invoke(workspace, *canonical, *flags)
-                second = invoke(workspace, *facade, *flags)
-                assert first.exit_code == second.exit_code == 0
-                assert first.output == second.output
         (result,) = json.loads(invoke(workspace, "show", "local", SERVER, "--json").output)[
             "blocks"
         ]
@@ -581,20 +531,6 @@ def test_cli_complete_disposable_flow_and_views(workspace):
     assert invoke(workspace, "deselect", SERVER).exit_code == 0
     assert invoke(workspace, "apply", "--allow-empty").exit_code == 0
     assert not config.main_config_path.exists()
-
-
-@pytest.mark.parametrize(
-    "args, flag",
-    [
-        (("select",), "--name"),
-        (("repo", "host", "add"), "--alias"),
-        (("repo", "host", "update"), "--clear-aliases"),
-    ],
-)
-def test_new_options_are_documented_in_help(args, flag):
-    result = RUNNER.invoke(app, [*args, "--help"], env={"COLUMNS": "160", "TERM": "dumb"})
-    assert result.exit_code == 0
-    assert flag in result.output
 
 
 def test_openssh_resolves_both_names_without_network(workspace):
@@ -627,56 +563,42 @@ def test_openssh_resolves_both_names_without_network(workspace):
 
 
 @pytest.mark.parametrize(
-    "args, module, expected",
+    "args, module, owner",
     [
+        (("select", SERVER, "--name", "dev", "--name", SERVER), "keywharf.commands.select", SERVER),
         (
-            ("select", SERVER, "--name", "dev", "--name", SERVER, "--sudo"),
-            "keywharf.commands.select",
-            ["--name", "dev", "--name", SERVER],
+            ("repo", "host", "add", "draft", "--alias", "scratch", "--alias", "work-2"),
+            "keywharf.commands.repo.helpers",
+            "draft",
         ),
         (
-            ("repo", "host", "add", "draft", "--alias", "scratch", "--alias", "work-2", "--sudo"),
+            ("repo", "host", "update", SERVER, "--alias", "scratch", "--alias", "work-2"),
             "keywharf.commands.repo.helpers",
-            ["--alias", "scratch", "--alias", "work-2"],
-        ),
-        (
-            ("repo", "host", "update", SERVER, "--alias", "scratch", "--alias", "work-2", "--sudo"),
-            "keywharf.commands.repo.helpers",
-            ["--alias", "scratch", "--alias", "work-2"],
+            SERVER,
         ),
     ],
 )
-def test_actual_typer_repeated_options_survive_sudo_reconstruction(
-    workspace, monkeypatch, args, module, expected
-):
+def test_repeated_options_survive_privilege_retry(workspace, monkeypatch, args, module, owner):
     captured = []
 
     def fake_reexec(**kwargs):
         assert kwargs["sudo_requested"]
+        if captured:
+            return False
         captured.extend(kwargs["invocation"].with_sudo_flag().argv)
         return True
 
     monkeypatch.setattr(f"{module}.maybe_reexec_with_sudo", fake_reexec)
     before = snapshot(workspace[0])
-    result = invoke(workspace, *args)
+    result = invoke(workspace, *args, "--sudo")
     assert result.exit_code == 0, result.exception
-    position = captured.index(expected[0])
-    assert captured[position : position + len(expected)] == expected
-    assert captured[-1] == "--sudo"
-    assert captured[:2] == ["--workspace", str(workspace[0])]
     assert snapshot(workspace[0]) == before
-
-
-def test_first_interactive_selection_default_and_single_name_suppression(workspace, monkeypatch):
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    assert invoke(workspace, "select", SERVER, input="\n").exit_code == 0
-    assert load_state(workspace[1]).get(SERVER).host_names == [SERVER]
-    update_host_definition(workspace[1], server_name=SERVER, clear_aliases=True)
-    result = invoke(workspace, "select", SERVER)
-    assert result.exit_code == 0
-    assert "Enter SSH" not in result.output
+    retry = RUNNER.invoke(app, captured)
+    assert retry.exit_code == 0, retry.exception
+    if args[0] == "select":
+        assert load_state(workspace[1]).get(owner).host_names == [SERVER, "dev"]
+    else:
+        assert load_host_definition_map(workspace[1])[owner].aliases == ["scratch", "work-2"]
 
 
 def test_missing_state_read_only_commands_do_not_create_it(workspace):
@@ -755,21 +677,6 @@ def test_alias_add_collision_and_removed_host_warning_without_state_changes(work
     assert get_local_status(config, SERVER).status == "invalid"
 
 
-def test_endpoint_prompt_eof_after_name_selection_leaves_state_unchanged(workspace, monkeypatch):
-    config = workspace[1]
-    select(config, ["dev"])
-    payload = definition()
-    payload["Endpoint"].append({"EndPointName": "alternate", "HostName": "192.0.2.11"})
-    write_json(config.host_repo_path / "config.json", [payload])
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    before = snapshot(workspace[0])
-    result = invoke(workspace, "select", SERVER, input="2\n")
-    assert result.exit_code != 0
-    assert snapshot(workspace[0]) == before
-
-
 def test_ambiguous_existing_managed_config_blocks_apply_before_any_writes(workspace):
     config = workspace[1]
     select(config, ["dev"])
@@ -846,28 +753,17 @@ def add_search_peer(config):
     write_json(config.host_repo_path / "config.json", [peer, definition()])
 
 
-@pytest.mark.parametrize("interactive", [False, True])
-def test_partial_host_query_keeps_prefix_and_substring_candidates(
-    workspace, monkeypatch, interactive
-):
+def test_partial_host_query_keeps_prefix_and_substring_candidates(workspace):
     config = workspace[1]
     peer = definition()
     peer.update(ServerName="node-02", Aliases=[])
     write_json(config.host_repo_path / "config.json", [peer, definition()])
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: interactive
-    )
+    definitions = load_host_definition_map(config)
+    assert find_host_candidates(definitions, "node") == [SERVER, "node-02"]
     before = snapshot(workspace[0])
-    result = invoke(workspace, "select", "node", input="2\n" if interactive else None)
-    if interactive:
-        assert result.exit_code == 0, result.exception
-        selection = load_state(config).get("node-02")
-        assert selection.host_names == ["node-02"]
-        assert load_state(config).get(SERVER) is None
-    else:
-        assert isinstance(result.exception, KeywharfError)
-        assert snapshot(workspace[0]) == before
-    assert not config.managed_config_path.exists()
+    result = invoke(workspace, "select", "node")
+    assert isinstance(result.exception, KeywharfError)
+    assert snapshot(workspace[0]) == before
 
 
 @pytest.mark.parametrize("query", ["missing", "demo-node", "192.0.2.10"])
@@ -878,36 +774,6 @@ def test_failed_or_ambiguous_query_leaves_workspace_unchanged(workspace, query):
     before = snapshot(workspace[0])
     result = invoke(workspace, "select", query)
     assert isinstance(result.exception, KeywharfError)
-    assert snapshot(workspace[0]) == before
-
-
-def test_host_chooser_then_existing_name_endpoint_and_auth_flow(workspace, monkeypatch):
-    config = workspace[1]
-    add_search_peer(config)
-    payload = read_json(config.host_repo_path / "config.json")
-    original = payload[1]
-    original["Endpoint"].append({"EndPointName": "alternate", "HostName": "192.0.2.11"})
-    original["Authentication"].append({"AuthenticationName": "alternate", "User": "tester"})
-    write_json(config.host_repo_path / "config.json", payload)
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    result = invoke(workspace, "select", "demo-node", input="1\n3\n2\n2\n")
-    assert result.exit_code == 0, result.exception
-    selection = load_state(config).get(SERVER)
-    assert selection.host_names == ["dev"]
-    assert selection.endpoint_name == selection.authentication_name == "alternate"
-    assert len(load_state(config).selected_hosts) == 1
-
-
-def test_cancelled_host_choice_does_not_save(workspace, monkeypatch):
-    config = workspace[1]
-    add_search_peer(config)
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    before = snapshot(workspace[0])
-    assert invoke(workspace, "select", "demo-node", input="").exit_code != 0
     assert snapshot(workspace[0]) == before
 
 

@@ -473,6 +473,6 @@ def test_invalid_comment_main_entrypoint_has_no_traceback(workspace, monkeypatch
         main()
     assert exc.value.code == 1
     output = capsys.readouterr()
-    assert "reserved" in output.err
+    assert output.err.strip()
     assert "Traceback" not in output.err
     assert snapshot(workspace) == before

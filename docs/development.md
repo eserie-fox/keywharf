@@ -136,10 +136,14 @@ Keep generated noise out of the repository:
 ## Explicit SSH Name Verification
 
 Run `uv run pytest tests/test_aliases.py tests/test_multiple_selections.py` for CLI CRUD, v2 state,
-interactive cancellation, repeated sudo argument reconstruction (without executing sudo), ownership
+reparsed privilege retries (without executing sudo), ownership
 round trips, disjoint name changes, and managed replacement failure safety. The disposable CLI flow
 creates a shell, adds endpoint/authentication, selects both names, renders/applies, inspects status,
 switches to alias-only and a disjoint alias, reapplies, then deselects and clears with `--allow-empty`.
+
+Keep tests independent of terminal layout, prompt ordering, and keystroke sequences. Exercise
+selection logic through its service boundary. Check persisted state, parsed JSON, and effective
+SSH configuration. Keep error paths covered by checking for side effects and structured errors.
 
 Comment fidelity, reserved-prefix validation/repair, and unchanged-apply regressions:
 `uv run pytest tests/test_comments.py`.
