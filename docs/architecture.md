@@ -92,45 +92,38 @@ stashes, resets, cleans, or changes remotes.
 
 ## Canonical Identity and Enabled Names
 
-`HostDefinition.server_name` owns one connection and its managed keys. `aliases` declares available
-SSH names. `SelectedHostState.host_names` is a required explicit subset; `SSHHostConfig` carries
-both `server_name` and `host_names` structurally. Never infer canonical identity from the first
-emitted name, human comments, key filenames, or overlap with current selections.
+`HostDefinition.server_name` owns a host and its managed keys. The shared definition describes
+endpoints and authentication options. Each client chooses local `host_names` after picking an
+endpoint and authentication. Names do not affect host search, connection choice or ownership.
 
-The domain validates literal names, strict lists, and deterministic enabled-set ordering. Services
-validate the case-insensitive repository namespace before resolution or writes, including unselected
-shells. Completeness remains separate: `validate` checks all definitions; render/apply require
-selected definitions to be complete. CRUD preserves shared arrays and aliases on unrelated edits.
+The domain validates literal names and deterministic ordering. Services check case-insensitive
+canonical identity across the repo, including unselected shells. Local names cannot shadow another
+server's canonical name. `validate` checks all definitions for completeness. Render and apply
+require only selected definitions to be complete.
 
-`LocalState.from_dict` contains the one bounded v1 input adapter. Everything after this boundary
-uses v2; successful state writes persist v2. Read-only commands and apply do not migrate files.
-No migration registry or per-alias configuration is used. Stored references and management
-selectors remain canonical after the explicit `select` discovery boundary described below.
+Interactive selection collects complete groups. Previous choices provide removal warnings
+and a check for state changes during prompting. The service verifies the complete set and
+replaces one owner's rows together. It leaves other owners and managed artifacts alone.
 
-Managed rendering adds `# keywharf-owner: <ServerName>` immediately before each `Host` directive.
-The parser consumes this reserved metadata separately from human comments and adapts legacy
-single-name blocks at the input boundary. Missing ownership on a multi-name block, duplicate
-owners, and conflicting names are errors before dictionaries can collapse them. Local status and
-orphan reporting compare canonical owners, so disjoint enabled-name changes remain pending on the
-same definition. No extra ownership manifest is introduced.
+Each flat v2 state entry describes one desired block. A canonical owner can repeat. An enabled SSH
+name can belong to only one block. State and managed fragments both enforce this invariant. Every
+`Host` directive must carry explicit `# keywharf-owner: <ServerName>` metadata. The parser separates
+that metadata from human comments. Local status pairs identical owner and name sets first. When
+exactly one unmatched desired and one unmatched current block remain for a server, they represent
+a pending change. Other unmatched current blocks are orphaned.
 
-Key targets remain `<managed_keys_dir>/<ServerName>/<source-basename>`. Name-only changes need no
-key copies or movement. Apply validates first, copies needed keys, atomically replaces the managed
-fragment, then cleans stale keys. A failed replacement cannot trigger stale cleanup. Empty-state
-protection and `--allow-empty` still apply. Aliases never alter known-hosts or user SSH policy.
+Key targets remain `<managed_keys_dir>/<ServerName>/<source-basename>`. Validation and rendering
+check that each target has one source. Sharing a target requires only one copy. A key stays until
+its last reference disappears. Apply copies required keys, atomically replaces the managed
+fragment, then cleans stale keys. Empty-state protection and `--allow-empty` still apply.
 
 ## Host Discovery Boundary
 
-`select` first resolves a query into one canonical `ServerName`, then runs the existing enabled-name,
-endpoint, authentication, validation, and state-write procedure. Search input is never persisted or
-used for ownership. Resolving a query does not enable an alias, infer an endpoint from a matching
-address, or repair stale selections. Other management commands and state resolution stay canonical.
-
-`services/host_search.py` is a pure search over the validated canonical definition map. For each
-host it finds the best matching tier: exact declared name, exact endpoint hostname, then all
-substring matches across names/hostnames. The CLI guide defines the full matching contract. Search
-returns canonical spelling, with one candidate per host in stable name order. Endpoint addresses
-need not be unique; declared names retain the existing case-insensitive namespace constraint.
+`select` resolves a query into one canonical `ServerName` before choosing connections.
+`services/host_search.py` searches exact canonical names first, then exact endpoint hostnames,
+then substrings in either field. The result includes each candidate once in stable name order.
+Local names are private to the client's SSH configuration. Search never chooses an endpoint.
+Other management commands and state resolution use canonical identifiers.
 
 The CLI owns zero/one/many candidate handling: report no match, accept one candidate, or prompt for
 one host using the existing numbered-choice helper. Without a terminal, ambiguity reports candidates
@@ -147,5 +140,5 @@ CRUD repair; rendering independently checks the policy for callers that bypass r
 
 Apply's materialization decision compares fragment text, not only parsed semantic equality. The
 managed applier validates before skipping an identical fragment, using the storage reader's newline
-normalization. This avoids redundant replacements/backups while still writing legacy ownership
-metadata and preserving key-copy-before-config and cleanup-after-validation/write ordering.
+normalization. Required key copies precede fragment replacement. Cleanup follows a successful
+validation and write or a verified no-op.

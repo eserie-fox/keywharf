@@ -43,25 +43,29 @@ keywharf --workspace {{ workspace_root }} install-include
 
 `select` still accepts explicit `--endpoint` and `--auth` stable names. If one side has a single candidate, it is selected automatically. If one side has multiple candidates, `select` prompts in an interactive terminal and fails fast in noninteractive environments until you pass the stable name explicitly. Local state keeps name-based selectors; singleton selections may leave `endpoint_name` or `authentication_name` as `null`.
 
-`select <query>` finds a host by case-insensitive server name, alias, or endpoint hostname. Exact declared names win over exact endpoint hostnames, followed by all substring matches. Ambiguous queries prompt in a terminal or fail with canonical candidates in scripts. Discovery does not enable SSH names or choose an endpoint; use `--name` and `--endpoint` as needed. Other management commands require canonical `ServerName`.
+`select <query>` searches canonical server names and endpoint hostnames, ignoring case.
+Exact names win over exact hostnames, followed by substring matches. Ambiguous queries prompt
+in a terminal or fail in scripts. Other management commands require canonical `ServerName`.
 
 Hosts may exist as shells before they are usable. `validate` reports every host that is still missing endpoint options, authentication options, or both. `render` and `apply` only require selected hosts to be complete.
 
-Optional shared `Aliases` declare available SSH names for each canonical `ServerName`:
+In a terminal, run `keywharf --workspace {{ workspace_root }} select demo-node-01`. Choose
+an endpoint and authentication, then enter local SSH names separated by spaces. The first
+connection defaults to the canonical name. Add another connection if needed. Confirm any
+omitted names before saving the new set. Names live only in this client's state.
+
+To add a block explicitly after defining a `second` endpoint and `developer` authentication,
+use a new local name.
 
 ```bash
-keywharf --workspace {{ workspace_root }} repo host update demo-node-01 --alias dev --alias work
-keywharf --workspace {{ workspace_root }} select demo-node-01 --name demo-node-01 --name dev
+keywharf --workspace {{ workspace_root }} select demo-node-01 --add --name work --endpoint second --auth developer
+keywharf --workspace {{ workspace_root }} render
 ```
 
-Repeated `--name` replaces the enabled set. Omission defaults to canonical-only on first selection
-and preserves existing names on reselection. A terminal offers numbered multi-selection when
-multiple names are available; Enter accepts that default. Explicit names suppress the prompt.
-Removed enabled aliases need explicit replacement. `--alias` replaces shared aliases on update;
-omission preserves them, and `--clear-aliases` clears them (it conflicts with `--alias`).
+For one selection, `--name` replaces the enabled names. In scripts with several groups, give the full set
+of names for the group to update. Remove one name with `deselect demo-node-01 --name work` or all
+groups with `deselect demo-node-01`. Run `apply` to materialize changes.
 
-State uses schema v2. Legacy v1 loads canonical-only names in memory; only successful `select` or
-`deselect` rewrites state to v2. Render, views, validation, and apply never migrate the state file.
-Upgrade every client/editor before adding shared aliases or changing canonical/endpoint names.
-A canonical rename does not repair old client references even if the old name is kept as an alias.
-Downgrade requires coordinated restoration of original compatible files, not a version-number edit.
+The v2 state file has one entry per group. Only `select` and `deselect` change selections.
+Use a client that supports multiple groups before sharing this state. A canonical rename requires
+explicit reselection even if the old name is kept as an alias.

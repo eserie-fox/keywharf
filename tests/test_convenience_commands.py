@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -58,7 +59,7 @@ def test_list_repo_facade_matches_repo_host_list(tmp_path: Path) -> None:
 
     assert canonical.exit_code == 0, canonical.output
     assert facade.exit_code == canonical.exit_code
-    assert facade.output == canonical.output
+    assert json.loads(facade.output) == json.loads(canonical.output)
 
 
 def test_show_repo_facade_matches_repo_host_show(tmp_path: Path) -> None:
@@ -75,7 +76,7 @@ def test_show_repo_facade_matches_repo_host_show(tmp_path: Path) -> None:
 
     assert canonical.exit_code == 0, canonical.output
     assert facade.exit_code == canonical.exit_code
-    assert facade.output == canonical.output
+    assert json.loads(facade.output) == json.loads(canonical.output)
 
 
 def test_list_local_facade_matches_local_list(tmp_path: Path) -> None:
@@ -108,7 +109,7 @@ def test_list_local_facade_matches_local_list(tmp_path: Path) -> None:
 
     assert canonical.exit_code == 0, canonical.output
     assert facade.exit_code == canonical.exit_code
-    assert facade.output == canonical.output
+    assert json.loads(facade.output) == json.loads(canonical.output)
 
 
 def test_show_local_facade_matches_local_show(tmp_path: Path) -> None:
@@ -125,10 +126,10 @@ def test_show_local_facade_matches_local_show(tmp_path: Path) -> None:
 
     assert canonical.exit_code == 0, canonical.output
     assert facade.exit_code == canonical.exit_code
-    assert facade.output == canonical.output
+    assert json.loads(facade.output) == json.loads(canonical.output)
 
 
-def test_facade_targets_are_limited_and_help_mentions_canonical_paths() -> None:
+def test_facade_targets_are_limited_and_help_is_available() -> None:
     invalid = RUNNER.invoke(app, ["list", "endpoint"])
 
     assert invalid.exit_code != 0

@@ -74,7 +74,7 @@ def test_local_list_reports_applied_pending_and_orphaned(tmp_path: Path) -> None
     )
     config.managed_config_path.write_text(
         config.managed_config_path.read_text(encoding="utf-8")
-        + "\nHost orphaned\n  HostName orphan.example.com\n",
+        + "\n# keywharf-owner: orphaned\nHost orphaned\n  HostName orphan.example.com\n",
         encoding="utf-8",
     )
 
@@ -112,7 +112,8 @@ def test_local_show_includes_desired_and_current_blocks(tmp_path: Path) -> None:
     )
     write_managed_ssh_config(
         config.managed_config_path,
-        "# This file is managed by keywharf\n\nHost demo\n  HostName example.com\n",
+        "# This file is managed by keywharf\n\n"
+        "# keywharf-owner: demo\nHost demo\n  HostName example.com\n",
     )
 
     result = RUNNER.invoke(app, ["--config", str(config_path), "local", "show", "demo", "--json"])
@@ -120,5 +121,6 @@ def test_local_show_includes_desired_and_current_blocks(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
     assert payload["server_name"] == "demo"
-    assert payload["desired_block"] is not None
-    assert payload["current_block"] is not None
+    (block,) = payload["blocks"]
+    assert block["desired_block"] is not None
+    assert block["current_block"] is not None

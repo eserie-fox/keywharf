@@ -26,7 +26,7 @@ def complete_host_selector(host_definitions: dict[str, HostDefinition], *, query
         raise KeywharfError(f"No hosts match query: {query!r}.")
     if len(candidates) == 1:
         return candidates[0]
-    if not _supports_interactive_selection():
+    if not supports_interactive_selection():
         raise KeywharfError(
             f"Host query {query!r} matches multiple hosts and interactive selection "
             "is unavailable. Pass a canonical ServerName or a more specific query. "
@@ -36,46 +36,46 @@ def complete_host_selector(host_definitions: dict[str, HostDefinition], *, query
     typer.echo(f"Select host matching {query!r}:")
     for index, server_name in enumerate(candidates, start=1):
         host = host_definitions[server_name]
-        aliases = ", ".join(host.aliases) or "-"
         hostnames = (
             ", ".join(dict.fromkeys(e.hostname for e in host.endpoints if e.hostname)) or "-"
         )
-        typer.echo(f"{index}. {server_name} | aliases={aliases} | hostnames={hostnames}")
+        typer.echo(f"{index}. {server_name} | hostnames={hostnames}")
     return candidates[_prompt_choice("host", len(candidates)) - 1]
 
 
-def complete_host_names(
+def prompt_selections(
     host_definitions: dict[str, HostDefinition],
     *,
     server_name: str,
-    requested_names: list[str] | None,
-    previous: SelectedHostState | None,
-) -> list[str]:
-    host = host_definitions.get(server_name)
-    if host is None:
-        raise KeywharfError(f"Unknown canonical ServerName: {server_name}")
-    default = resolve_host_names(
-        host,
-        requested_names
-        if requested_names is not None
-        else (previous.host_names if previous else [server_name]),
-    )
-    available = [server_name, *host.aliases]
-    if requested_names is not None or len(available) == 1 or not _supports_interactive_selection():
-        return default
-    typer.echo(f"Select enabled SSH names for '{server_name}':")
-    for index, name in enumerate(available, start=1):
-        typer.echo(f"{index}. {name}")
-    default_numbers = ",".join(str(available.index(name) + 1) for name in default)
+    endpoint_name: str | None,
+    authentication_name: str | None,
+) -> list[SelectedHostState]:
+    """Collect complete groups without making any changes while prompting."""
+    groups: list[SelectedHostState] = []
+    used: set[str] = set()
     while True:
-        answer = typer.prompt("Enter SSH name numbers separated by commas", default=default_numbers)
-        try:
-            indices = [int(part.strip()) for part in answer.split(",")]
-            if any(index < 1 or index > len(available) for index in indices):
-                raise ValueError("SSH name number is out of range")
-            return resolve_host_names(host, [available[index - 1] for index in indices])
-        except (ValueError, KeywharfError) as exc:
-            typer.echo(f"Error: {exc}", err=True)
+        endpoint, auth = complete_selection_names(
+            host_definitions,
+            server_name=server_name,
+            endpoint_name=endpoint_name,
+            authentication_name=authentication_name,
+        )
+        while True:
+            answer = typer.prompt(
+                "Local SSH names (space separated)", default=server_name if not groups else None
+            )
+            try:
+                names = resolve_host_names(host_definitions, server_name, answer.split())
+                repeated = [name for name in names if name.casefold() in used]
+                if repeated:
+                    raise KeywharfError(f"Already assigned: {', '.join(repeated)}")
+                break
+            except KeywharfError as exc:
+                typer.echo(f"Error: {exc}", err=True)
+        groups.append(SelectedHostState(server_name, names, endpoint, auth))
+        used.update(name.casefold() for name in names)
+        if not typer.confirm("Add another connection?", default=False):
+            return groups
 
 
 def complete_selection_names(
@@ -127,7 +127,7 @@ def _complete_option_name(
     if len(available_names) != len(options):
         return requested_name
 
-    if not _supports_interactive_selection():
+    if not supports_interactive_selection():
         available = ", ".join(available_names)
         raise KeywharfError(
             f"Config '{server_name}' has multiple {label} options and interactive "
@@ -155,7 +155,7 @@ def _prompt_choice(label: str, option_count: int) -> int:
         typer.echo(f"Error: {choice} is not in the range 1<=x<={option_count}.", err=True)
 
 
-def _supports_interactive_selection() -> bool:
+def supports_interactive_selection() -> bool:
     return _stream_is_tty("stdin") and _stream_is_tty("stdout")
 
 

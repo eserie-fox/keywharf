@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 1.2.0 (prepared)
+
+- Keep SSH names on the client. Choose endpoint and authentication first, then type local names.
+  Confirm any omitted names before replacing that server's selections in one write.
+- Retire shared `Aliases` and the host editing flags `--alias` and `--clear-aliases`.
+  Host search uses canonical server names and endpoint hostnames.
+- Enable multiple independent SSH blocks for one server with `select --add --name`. Remove
+  a single SSH name with `deselect <server> --name`. Share common keys and reject target conflicts.
+- `local show --json` now always returns a `blocks` array. Workspaces require v2 state
+  and explicit block ownership. See [upgrade notes](docs/configuration.md#state-upgrade-and-coordinated-rollout).
+
 ## 1.1.1 (2026-10-25)
 
 - let `select` discover hosts by case-insensitive canonical name, alias, or endpoint hostname;

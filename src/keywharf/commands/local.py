@@ -16,7 +16,7 @@ from keywharf.commands.output import (
     summarize_host,
 )
 from keywharf.domain.results import LocalHostStatus
-from keywharf.services.local_view import get_local_status, list_local_statuses
+from keywharf.services.local_view import get_local_statuses, list_local_statuses
 
 app = typer.Typer(
     name="local",
@@ -79,21 +79,24 @@ def show_local(
     ),
     json_output: bool = typer.Option(False, "--json", help="Output JSON for scripting."),
 ) -> None:
-    status = get_local_status(get_manager_config(ctx), server_name)
+    statuses = get_local_statuses(get_manager_config(ctx), server_name)
     if json_output:
-        payload = status.to_dict()
-        payload["desired_block"] = (
-            status.desired_host.to_string(0) if status.desired_host is not None else None
-        )
-        payload["current_block"] = (
-            status.current_host.to_string(0) if status.current_host is not None else None
-        )
-        typer.echo(json.dumps(payload, indent=2))
+        blocks = [_block_payload(status) for status in statuses]
+        result = {"server_name": server_name, "blocks": blocks}
+        typer.echo(json.dumps(result, indent=2))
         return
 
-    console.print(f"ServerName: {status.server_name}")
-    console.print(f"Status: {status.status}")
-    _render_status_detail(status)
+    console.print(f"ServerName: {server_name}")
+    for status in statuses:
+        console.print(f"Status: {status.status}")
+        _render_status_detail(status)
+
+
+def _block_payload(status: LocalHostStatus) -> dict[str, object]:
+    payload = status.to_dict()
+    payload["desired_block"] = status.desired_host.to_string(0) if status.desired_host else None
+    payload["current_block"] = status.current_host.to_string(0) if status.current_host else None
+    return payload
 
 
 def _filter_statuses(
@@ -109,8 +112,6 @@ def _render_status_detail(item: LocalHostStatus) -> None:
     if item.selection is not None:
         console.print(f"Selection: {selection_summary(item.selection)}")
     if item.resolved_selection is not None:
-        aliases = item.resolved_selection.host_definition.aliases
-        console.print(f"Available aliases: {', '.join(aliases) or '-'}")
         endpoint_name = item.resolved_selection.endpoint.name or "<single>"
         auth_name = item.resolved_selection.authentication.name or "<single>"
         console.print(f"Resolved endpoint: {endpoint_name}")

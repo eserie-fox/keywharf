@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from keywharf.config.resolver import ResolvedManagerConfig
 from keywharf.domain.errors import KeywharfError
-from keywharf.domain.models import HostDefinition, validate_name_list, validate_ssh_name
+from keywharf.domain.models import HostDefinition, validate_ssh_name
 from keywharf.domain.results import HostRepoMutationResult
 from keywharf.services.host_repo_editor_common import (
     build_selection_warnings,
@@ -32,12 +32,10 @@ def add_host_definition(
     *,
     server_name: str,
     comment: str | None = None,
-    aliases: list[str] | None = None,
 ) -> HostRepoMutationResult:
     host_definitions = load_host_definitions_or_raise(config)
     try:
         clean_server_name = validate_ssh_name(server_name)
-        validate_name_list([] if aliases is None else aliases, label="Aliases")
     except ValueError as exc:
         raise KeywharfError(str(exc)) from exc
     ensure_unique_host_name(host_definitions, clean_server_name)
@@ -45,7 +43,6 @@ def add_host_definition(
     try:
         new_host = HostDefinition(
             server_name=clean_server_name,
-            aliases=[] if aliases is None else aliases,
             comment=clean_optional_setter(comment, label="comment"),
         )
     except ValueError as exc:
@@ -74,20 +71,12 @@ def update_host_definition(
     server_name: str,
     new_name: str | None = None,
     comment: str | None = None,
-    aliases: list[str] | None = None,
     clear_comment: bool = False,
-    clear_aliases: bool = False,
 ) -> HostRepoMutationResult:
     host_definitions = load_host_definitions_or_raise(config)
     index, current = find_host_index(host_definitions, server_name)
     updated = copy_host_definition(current)
 
-    if aliases is not None and clear_aliases:
-        raise KeywharfError("--alias cannot be used with --clear-aliases.")
-    if clear_aliases:
-        updated.aliases = []
-    elif aliases is not None:
-        updated.aliases = aliases
     if new_name is not None:
         try:
             updated.server_name = validate_ssh_name(new_name)
@@ -99,10 +88,6 @@ def update_host_definition(
     elif comment is not None:
         updated.comment = clean_optional_setter(comment, label="comment")
 
-    try:
-        updated.validate_names()
-    except ValueError as exc:
-        raise KeywharfError(str(exc)) from exc
     if updated.to_dict() == current.to_dict():
         return HostRepoMutationResult(
             operation="update",
@@ -125,7 +110,6 @@ def update_host_definition(
             config,
             old_server_name=current.server_name,
             new_server_name=updated.server_name,
-            removed_aliases=[name for name in current.aliases if name not in updated.aliases],
         ),
     )
 

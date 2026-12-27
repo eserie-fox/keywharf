@@ -83,6 +83,7 @@ def selection_payload(
 ) -> dict[str, Any]:
     return {
         "server_name": server_name,
+        "host_names": [server_name],
         "endpoint_name": endpoint_name,
         "authentication_name": authentication_name,
     }
@@ -91,7 +92,7 @@ def selection_payload(
 def state_payload(
     *,
     selected_hosts: list[dict[str, Any]] | None = None,
-    version: int = 1,
+    version: int = 2,
 ) -> dict[str, Any]:
     return {
         "version": version,

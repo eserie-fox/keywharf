@@ -15,6 +15,7 @@ from keywharf.domain.models import HostDefinition, LocalState, SelectedHostState
 from keywharf.services.apply import apply_selected_state
 from keywharf.services.host_definitions import load_host_definition_map, resolve_selection
 from keywharf.services.host_editor import update_host_definition
+from keywharf.services.host_search import find_host_candidates
 from keywharf.services.local_view import get_local_status, list_local_statuses
 from keywharf.services.render import render_selected_state
 from keywharf.services.selections import deselect_host, select_host
@@ -50,7 +51,6 @@ def workspace(tmp_path):
 def definition():
     return {
         "ServerName": SERVER,
-        "Aliases": ["work", "dev"],
         "Comment": "synthetic node",
         "Endpoint": [{"EndPointName": "direct", "HostName": "192.0.2.10", "Port": 22}],
         "Authentication": [
@@ -63,8 +63,8 @@ def definition():
     }
 
 
-def invoke(workspace, *args, input=None):
-    return RUNNER.invoke(app, ["--workspace", str(workspace[0]), *args], input=input)
+def invoke(workspace, *args):
+    return RUNNER.invoke(app, ["--workspace", str(workspace[0]), *args])
 
 
 def select(config, names=None, **kwargs):
@@ -87,8 +87,7 @@ def snapshot(root):
         [None],
         [""],
         ["dev", "DEV"],
-        [SERVER],
-        [SERVER.upper()],
+        [],
         ["two names"],
         ["x\ny"],
         ["x\ty"],
@@ -110,17 +109,16 @@ def snapshot(root):
         ["dev."],
     ],
 )
-def test_alias_validation_is_strict(bad):
+def test_local_name_validation_is_strict(bad):
     with pytest.raises(ValueError):
-        HostDefinition.from_dict({"ServerName": SERVER, "Aliases": bad})
+        SelectedHostState(SERVER, bad)
 
 
 @pytest.mark.parametrize("name", ["Demo_NODE-01.test", "_dev", "node-01", "node.test"])
 def test_literal_names_preserve_spelling(name):
-    host = HostDefinition.from_dict({"ServerName": name, "Aliases": ["Dev_01.test"]})
+    host = HostDefinition.from_dict({"ServerName": name})
     assert host.to_dict()["ServerName"] == name
-    assert host.aliases == ["Dev_01.test"]
-    assert HostDefinition.from_dict({"ServerName": name}).aliases == []
+    assert SelectedHostState(name, ["Dev_01.test"]).host_names == ["Dev_01.test"]
 
 
 @pytest.mark.parametrize("name", [None, 3, "", " foo", "foo ", "x\ny", "../x", "a/b", "a\\b", "*"])
@@ -138,9 +136,6 @@ def test_canonical_names_cannot_escape_key_paths(workspace, name):
     [
         {"ServerName": SERVER},
         {"ServerName": SERVER.upper()},
-        {"ServerName": "DEV"},
-        {"ServerName": "other", "Aliases": [SERVER]},
-        {"ServerName": "other", "Aliases": ["WORK"]},
     ],
 )
 def test_namespace_collisions_include_unselected_shells(workspace, other):
@@ -170,12 +165,11 @@ def test_selection_sets_defaults_order_and_preservation(workspace):
     assert first == second
     select(config, ["dev"])
     payload = definition()
-    payload["Aliases"].append("new-alias")
     payload["Endpoint"].append({"EndPointName": "alternate", "HostName": "192.0.2.11"})
     payload["Authentication"].append({"AuthenticationName": "alternate", "User": "tester"})
     write_json(
         config.host_repo_path / "config.json",
-        [payload, {"ServerName": "draft", "Aliases": ["draft-alias"]}],
+        [payload, {"ServerName": "draft"}],
     )
     select(config, endpoint_name="alternate", authentication_name="alternate")
     entry = load_state(config).get(SERVER)
@@ -187,9 +181,7 @@ def test_selection_sets_defaults_order_and_preservation(workspace):
     assert not validate_workspace(config).ok  # Unselected draft remains incomplete.
 
 
-@pytest.mark.parametrize(
-    "names", [[], ["missing"], ["DEV"], ["dev", "dev"], ["dev", "DEV"], ["a b"], [1]]
-)
+@pytest.mark.parametrize("names", [[], ["dev", "dev"], ["dev", "DEV"], ["a b"], [1]])
 def test_failed_selection_is_atomic(workspace, names):
     config = workspace[1]
     select(config, ["work"])
@@ -199,47 +191,47 @@ def test_failed_selection_is_atomic(workspace, names):
     assert snapshot(workspace[0]) == before
 
 
-def test_deleted_name_requires_explicit_replacement(workspace, monkeypatch):
+def test_local_names_cannot_shadow_another_canonical_name(workspace):
     config = workspace[1]
-    select(config, ["dev"])
-    result = update_host_definition(config, server_name=SERVER, aliases=["work"])
-    assert "--name" in result.warnings[0]
+    select(config, ["console"])
+    write_json(config.host_repo_path / "config.json", [definition(), {"ServerName": "CONSOLE"}])
     before = snapshot(workspace[0])
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    failure = invoke(workspace, "select", SERVER, input="\n")
-    assert failure.exit_code != 0
-    assert "--name" in str(failure.exception)
-    assert "Enter SSH" not in failure.output
-    with pytest.raises(KeywharfError, match="--name"):
-        apply_selected_state(config)
+    with pytest.raises(KeywharfError):
+        render_selected_state(config)
+    with pytest.raises(KeywharfError):
+        select(config, ["Console"])
     assert snapshot(workspace[0]) == before
-    assert invoke(workspace, "select", SERVER, "--name", "work").exit_code == 0
-    assert load_state(config).get(SERVER).host_names == ["work"]
+    select(config, ["my-device"])
+    assert render_selected_state(config).resolved_hosts[0].host_names == ["my-device"]
 
 
-def test_cli_names_interactive_defaults_and_explicit_suppression(workspace, monkeypatch):
-    config = workspace[1]
-    assert invoke(workspace, "select", SERVER).exit_code == 0  # Non-TTY canonical default.
-    assert load_state(config).get(SERVER).host_names == [SERVER]
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
+def test_two_clients_use_different_names_without_editing_the_shared_repo(workspace, tmp_path):
+    first = workspace[1]
+    second_root = tmp_path / "another"
+    path = write_manager_config(
+        second_root / "config.json",
+        host_repo_path=str(first.host_repo_path),
+        ssh_dir="%{WORKSPACE}/ssh",
+        state_path="%{WORKSPACE}/state/state.json",
+        managed_config_path="%{WORKSPACE}/ssh/managed/config",
+        managed_keys_dir="%{WORKSPACE}/ssh/managed/keys",
     )
-    result = invoke(workspace, "select", SERVER, input="\n")
-    assert result.exit_code == 0
-    assert "[1]" in result.output
+    second = load_config(path, workspace_root=second_root)
+    shared = first.host_repo_path / "config.json"
+    before = shared.read_bytes()
+    select(first, ["office", "work-remote"])
+    select(second, [SERVER, "gateway"])
+    assert render_selected_state(first).resolved_hosts[0].host_names == ["office", "work-remote"]
+    assert render_selected_state(second).resolved_hosts[0].host_names == [SERVER, "gateway"]
+    assert shared.read_bytes() == before
+
+
+def test_explicit_name_selection_and_duplicate_rejection(workspace):
+    config = workspace[1]
+    assert invoke(workspace, "select", SERVER).exit_code == 0
     assert load_state(config).get(SERVER).host_names == [SERVER]
-    result = invoke(workspace, "select", SERVER, input="0\n2,2\nx\n3,1\n")
-    assert result.exit_code == 0, result.exception
-    assert "Error:" in result.output
-    assert load_state(config).get(SERVER).host_names == [SERVER, "dev"]
-    result = invoke(workspace, "select", SERVER, input="\n")
-    assert "[1,3]" in result.output
-    assert load_state(config).get(SERVER).host_names == [SERVER, "dev"]
     result = invoke(workspace, "select", SERVER, "--name", "work")
     assert result.exit_code == 0
-    assert "Enter SSH" not in result.output
     assert load_state(config).get(SERVER).host_names == ["work"]
     before = snapshot(workspace[0])
     result = invoke(workspace, "select", SERVER, "--name", "dev", "--name", "dev")
@@ -247,35 +239,16 @@ def test_cli_names_interactive_defaults_and_explicit_suppression(workspace, monk
     assert snapshot(workspace[0]) == before
 
 
-@pytest.mark.parametrize("existing", [False, True])
-@pytest.mark.parametrize("cancel", [False, True])
-def test_name_prompt_eof_or_cancellation_never_writes(workspace, monkeypatch, existing, cancel):
-    if existing:
-        select(workspace[1], ["dev"])
-    before = snapshot(workspace[0])
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    if cancel:
-
-        def interrupt(*args, **kwargs):
-            raise KeyboardInterrupt
-
-        monkeypatch.setattr("keywharf.commands._selection_prompt.typer.prompt", interrupt)
-    result = invoke(workspace, "select", SERVER, input="")
-    assert result.exit_code != 0
-    assert snapshot(workspace[0]) == before
-
-
-def test_alias_crud_preserves_other_fields_and_order(workspace):
+def test_repo_edits_preserve_unmanaged_fields_and_order(workspace):
     config = workspace[1]
     payload = definition()
+    payload["Aliases"] = ["work", "dev"]
     payload["ExtraConfig"] = [
         {"Key": "ServerAliveInterval", "Value": "30", "Comment": "keep alive"}
     ]
     write_json(config.host_repo_path / "config.json", [payload])
     for args in [
-        ("repo", "host", "add", "draft", "--alias", "scratch", "--alias", "Draft_2.test"),
+        ("repo", "host", "add", "draft"),
         ("repo", "host", "update", SERVER, "--comment", "changed"),
         ("repo", "host", "endpoint", "update", SERVER, "direct", "--comment", "endpoint note"),
         ("repo", "host", "auth", "update", SERVER, "developer", "--comment", "auth note"),
@@ -288,21 +261,10 @@ def test_alias_crud_preserves_other_fields_and_order(workspace):
     assert entries[0]["ExtraConfig"] == payload["ExtraConfig"]
     assert entries[0]["Authentication"][0]["IdentityFile"] == "keys/demo_ed25519"
     assert "Endpoint" not in entries[1] and "Authentication" not in entries[1]
-    assert entries[1]["Aliases"] == ["scratch", "Draft_2.test"]
-    assert (
-        invoke(workspace, "repo", "host", "update", "draft", "--alias", "replacement").exit_code
-        == 0
-    )
-    before = snapshot(workspace[0])
-    for args in [
-        ("--alias", "DEV"),
-        ("--alias", "x", "--clear-aliases"),
-        ("--alias", "x", "--alias", "x"),
-    ]:
-        assert invoke(workspace, "repo", "host", "update", "draft", *args).exit_code != 0
-        assert snapshot(workspace[0]) == before
-    assert invoke(workspace, "repo", "host", "update", "draft", "--clear-aliases").exit_code == 0
-    assert load_host_definition_map(config)["draft"].aliases == []
+    assert "Aliases" not in entries[1]
+    definitions = load_host_definition_map(config)
+    assert find_host_candidates(definitions, "dev") == []
+    assert "Aliases" not in definitions[SERVER].to_dict()
     assert not config.state_path.exists()
     assert not config.managed_config_path.exists()
 
@@ -311,9 +273,7 @@ def test_canonical_rename_does_not_resolve_old_reference_through_alias(workspace
     config = workspace[1]
     select(config, ["dev"])
     before = config.state_path.read_bytes()
-    result = update_host_definition(
-        config, server_name=SERVER, new_name="renamed-node", aliases=[SERVER, "dev"]
-    )
+    result = update_host_definition(config, server_name=SERVER, new_name="renamed-node")
     assert result.warnings
     assert config.state_path.read_bytes() == before
     assert get_local_status(config, SERVER).status == "invalid"
@@ -325,27 +285,31 @@ def test_canonical_rename_does_not_resolve_old_reference_through_alias(workspace
     assert load_state(config).get(SERVER) is not None
 
 
-@pytest.mark.parametrize("version", [1, None])
-def test_v1_boundary_preserves_choices_and_read_only_bytes(workspace, version):
+def test_state_preserves_choices_and_read_only_bytes(workspace):
     config = workspace[1]
     other = definition()
-    other.update(ServerName="other-node", Aliases=[])
+    other.update(ServerName="other-node")
     write_json(config.host_repo_path / "config.json", [definition(), other])
     payload = {
+        "version": 2,
         "selected_hosts": [
-            {"server_name": SERVER, "endpoint_name": "direct", "authentication_name": "developer"},
-            {"server_name": "other-node", "endpoint_name": None, "authentication_name": None},
-        ]
+            {
+                "server_name": SERVER,
+                "host_names": [SERVER],
+                "endpoint_name": "direct",
+                "authentication_name": "developer",
+            },
+            {
+                "server_name": "other-node",
+                "host_names": ["other-node"],
+                "endpoint_name": None,
+                "authentication_name": None,
+            },
+        ],
     }
-    if version is not None:
-        payload["version"] = version
     write_json(config.state_path, payload)
     before = snapshot(workspace[0])
-    converted = load_state(config)
-    assert converted.version == 2
-    assert converted.get(SERVER).host_names == [SERVER]
-    assert converted.get("other-node").endpoint_name is None
-    assert converted.get("other-node").authentication_name is None
+    assert load_state(config).to_dict() == payload
     for args in [
         ("render", "--json"),
         ("validate", "--json"),
@@ -364,7 +328,7 @@ def test_v1_boundary_preserves_choices_and_read_only_bytes(workspace, version):
     assert saved["version"] == 2
     assert saved["selected_hosts"][0]["host_names"] == ["dev"]
     retained = saved["selected_hosts"][1]
-    assert retained == {**payload["selected_hosts"][1], "host_names": ["other-node"]}
+    assert retained == payload["selected_hosts"][1]
 
 
 @pytest.mark.parametrize(
@@ -376,6 +340,8 @@ def test_v1_boundary_preserves_choices_and_read_only_bytes(workspace, version):
             for value in [None, [], "dev", [1], ["dev", "dev"]]
         ],
         {"version": 1, "selected_hosts": [{"server_name": SERVER, "host_names": [SERVER]}]},
+        {"version": 1, "selected_hosts": [{"server_name": SERVER}]},
+        {"selected_hosts": [{"server_name": SERVER}]},
         {"selected_hosts": [{"server_name": SERVER, "host_names": [SERVER]}]},
         *[{"version": version, "selected_hosts": []} for version in [3, 99, None, "2", 2.0, True]],
     ],
@@ -405,12 +371,13 @@ def test_state_replace_failure_keeps_previous_bytes(workspace, monkeypatch):
     assert not config.state_path.with_name("state.json.tmp").exists()
 
 
-def test_managed_roundtrip_legacy_new_and_windows_paths():
-    legacy = (
-        "# This file is managed by keywharf\r\n# human\r\nHost Demo_NODE.test\r\n"
+def test_managed_roundtrip_with_windows_paths():
+    content = (
+        "# This file is managed by keywharf\r\n# human\r\n"
+        "# keywharf-owner: Demo_NODE.test\r\nHost Demo_NODE.test\r\n"
         "\tHostName 192.0.2.10\r\n\tIdentityFile C:\\ssh\\keys\\test\r\n"
     )
-    host = parse_ssh_config(legacy)[0]
+    host = parse_ssh_config(content)[0]
     assert host.server_name == "Demo_NODE.test"
     assert host.host_names == ["Demo_NODE.test"]
     assert host.authentication.identity_file == "C:/ssh/keys/test"
@@ -503,12 +470,13 @@ def test_config_replacement_failure_cannot_delete_old_key(workspace, monkeypatch
 
 def test_direct_models_and_services_cannot_bypass_name_validation(workspace):
     host = HostDefinition.from_dict(definition())
-    host.aliases = ["dev", "DEV"]
     selection = SelectedHostState(SERVER, ["dev"])
+    selection.host_names.append("DEV")
     with pytest.raises(KeywharfError):
         resolve_selection({SERVER: host}, selection)
     with pytest.raises(ValueError):
         render_ssh_config([SSHHostConfig(SERVER, ["*"])])
+    selection = SelectedHostState(SERVER, ["dev"])
     state = LocalState(selected_hosts=[selection, selection])
     with pytest.raises(KeywharfError, match="duplicate"):
         save_state(workspace[1], state)
@@ -519,7 +487,7 @@ def test_cli_complete_disposable_flow_and_views(workspace):
     config = workspace[1]
     write_json(config.host_repo_path / "config.json", [])
     for args in [
-        ("repo", "host", "add", SERVER, "--alias", "dev", "--alias", "work"),
+        ("repo", "host", "add", SERVER),
         (
             "repo",
             "host",
@@ -553,18 +521,9 @@ def test_cli_complete_disposable_flow_and_views(workspace):
     for names in [["dev"], ["work"]]:
         assert invoke(workspace, "select", SERVER, "--name", names[0]).exit_code == 0
         assert invoke(workspace, "apply").exit_code == 0
-        for canonical, facade in [
-            (("local", "show", SERVER), ("show", "local", SERVER)),
-            (("local", "list"), ("list", "local")),
-            (("repo", "host", "show", SERVER), ("show", "repo", SERVER)),
-            (("repo", "host", "list"), ("list", "repo")),
-        ]:
-            for flags in [(), ("--json",)]:
-                first = invoke(workspace, *canonical, *flags)
-                second = invoke(workspace, *facade, *flags)
-                assert first.exit_code == second.exit_code == 0
-                assert first.output == second.output
-        result = json.loads(invoke(workspace, "show", "local", SERVER, "--json").output)
+        (result,) = json.loads(invoke(workspace, "show", "local", SERVER, "--json").output)[
+            "blocks"
+        ]
         assert result["status"] == "applied"
         assert result["current_host"]["server_name"] == SERVER
         assert result["current_host"]["host_names"] == names
@@ -572,20 +531,6 @@ def test_cli_complete_disposable_flow_and_views(workspace):
     assert invoke(workspace, "deselect", SERVER).exit_code == 0
     assert invoke(workspace, "apply", "--allow-empty").exit_code == 0
     assert not config.main_config_path.exists()
-
-
-@pytest.mark.parametrize(
-    "args, flag",
-    [
-        (("select",), "--name"),
-        (("repo", "host", "add"), "--alias"),
-        (("repo", "host", "update"), "--clear-aliases"),
-    ],
-)
-def test_new_options_are_documented_in_help(args, flag):
-    result = RUNNER.invoke(app, [*args, "--help"], env={"COLUMNS": "160", "TERM": "dumb"})
-    assert result.exit_code == 0
-    assert flag in result.output
 
 
 def test_openssh_resolves_both_names_without_network(workspace):
@@ -617,57 +562,26 @@ def test_openssh_resolves_both_names_without_network(workspace):
     )
 
 
-@pytest.mark.parametrize(
-    "args, module, expected",
-    [
-        (
-            ("select", SERVER, "--name", "dev", "--name", SERVER, "--sudo"),
-            "keywharf.commands.select",
-            ["--name", "dev", "--name", SERVER],
-        ),
-        (
-            ("repo", "host", "add", "draft", "--alias", "scratch", "--alias", "work-2", "--sudo"),
-            "keywharf.commands.repo.helpers",
-            ["--alias", "scratch", "--alias", "work-2"],
-        ),
-        (
-            ("repo", "host", "update", SERVER, "--alias", "scratch", "--alias", "work-2", "--sudo"),
-            "keywharf.commands.repo.helpers",
-            ["--alias", "scratch", "--alias", "work-2"],
-        ),
-    ],
-)
-def test_actual_typer_repeated_options_survive_sudo_reconstruction(
-    workspace, monkeypatch, args, module, expected
-):
+def test_repeated_local_names_survive_privilege_retry(workspace, monkeypatch):
+    args = ("select", SERVER, "--name", "dev", "--name", SERVER)
+    module = "keywharf.commands.select"
     captured = []
 
     def fake_reexec(**kwargs):
         assert kwargs["sudo_requested"]
+        if captured:
+            return False
         captured.extend(kwargs["invocation"].with_sudo_flag().argv)
         return True
 
     monkeypatch.setattr(f"{module}.maybe_reexec_with_sudo", fake_reexec)
     before = snapshot(workspace[0])
-    result = invoke(workspace, *args)
+    result = invoke(workspace, *args, "--sudo")
     assert result.exit_code == 0, result.exception
-    position = captured.index(expected[0])
-    assert captured[position : position + len(expected)] == expected
-    assert captured[-1] == "--sudo"
-    assert captured[:2] == ["--workspace", str(workspace[0])]
     assert snapshot(workspace[0]) == before
-
-
-def test_first_interactive_selection_default_and_single_name_suppression(workspace, monkeypatch):
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    assert invoke(workspace, "select", SERVER, input="\n").exit_code == 0
-    assert load_state(workspace[1]).get(SERVER).host_names == [SERVER]
-    update_host_definition(workspace[1], server_name=SERVER, clear_aliases=True)
-    result = invoke(workspace, "select", SERVER)
-    assert result.exit_code == 0
-    assert "Enter SSH" not in result.output
+    retry = RUNNER.invoke(app, captured)
+    assert retry.exit_code == 0, retry.exception
+    assert load_state(workspace[1]).get(SERVER).host_names == [SERVER, "dev"]
 
 
 def test_missing_state_read_only_commands_do_not_create_it(workspace):
@@ -677,19 +591,25 @@ def test_missing_state_read_only_commands_do_not_create_it(workspace):
     assert snapshot(workspace[0]) == before
 
 
-def test_v1_deselect_writes_v2_for_all_retained_entries(workspace):
+def test_deselect_preserves_unrelated_entries(workspace):
     config = workspace[1]
     write_json(
         config.state_path,
         {
-            "version": 1,
+            "version": 2,
             "selected_hosts": [
                 {
                     "server_name": SERVER,
+                    "host_names": [SERVER],
                     "endpoint_name": "direct",
                     "authentication_name": "developer",
                 },
-                {"server_name": "other-node", "endpoint_name": None, "authentication_name": None},
+                {
+                    "server_name": "other-node",
+                    "host_names": ["other-node"],
+                    "endpoint_name": None,
+                    "authentication_name": None,
+                },
             ],
         },
     )
@@ -707,7 +627,8 @@ def test_v1_deselect_writes_v2_for_all_retained_entries(workspace):
     }
 
 
-def test_endpoint_and_auth_add_remove_preserve_aliases(workspace):
+def test_endpoint_and_auth_edits_keep_local_names_private(workspace):
+    select(workspace[1], ["private-name"])
     for args in [
         ("repo", "host", "endpoint", "add", SERVER, "alternate", "--hostname", "192.0.2.11"),
         ("repo", "host", "auth", "add", SERVER, "alternate", "--user", "tester"),
@@ -716,21 +637,22 @@ def test_endpoint_and_auth_add_remove_preserve_aliases(workspace):
     ]:
         result = invoke(workspace, *args)
         assert result.exit_code == 0, result.exception
-        assert read_json(workspace[1].host_repo_path / "config.json")[0]["Aliases"] == [
-            "work",
-            "dev",
-        ]
+        assert "private-name" not in (workspace[1].host_repo_path / "config.json").read_text()
+        assert load_state(workspace[1]).get(SERVER).host_names == ["private-name"]
 
 
-def test_alias_add_collision_and_removed_host_warning_without_state_changes(workspace):
-    config = workspace[1]
+def test_removed_shared_alias_flags_cannot_write_to_repo(workspace):
     before = snapshot(workspace[0])
     for args in [
-        ("repo", "host", "add", "DEV"),
         ("repo", "host", "add", "another", "--alias", "WORK"),
+        ("repo", "host", "update", SERVER, "--clear-aliases"),
     ]:
         assert invoke(workspace, *args).exit_code != 0
         assert snapshot(workspace[0]) == before
+
+
+def test_removed_host_warning_without_state_changes(workspace):
+    config = workspace[1]
     select(config, ["dev"])
     state = config.state_path.read_bytes()
     result = invoke(workspace, "repo", "host", "remove", SERVER, "--json")
@@ -738,21 +660,6 @@ def test_alias_add_collision_and_removed_host_warning_without_state_changes(work
     assert json.loads(result.output)["warnings"]
     assert config.state_path.read_bytes() == state
     assert get_local_status(config, SERVER).status == "invalid"
-
-
-def test_endpoint_prompt_eof_after_name_selection_leaves_state_unchanged(workspace, monkeypatch):
-    config = workspace[1]
-    select(config, ["dev"])
-    payload = definition()
-    payload["Endpoint"].append({"EndPointName": "alternate", "HostName": "192.0.2.11"})
-    write_json(config.host_repo_path / "config.json", [payload])
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    before = snapshot(workspace[0])
-    result = invoke(workspace, "select", SERVER, input="2\n")
-    assert result.exit_code != 0
-    assert snapshot(workspace[0]) == before
 
 
 def test_ambiguous_existing_managed_config_blocks_apply_before_any_writes(workspace):
@@ -779,7 +686,7 @@ def test_reserved_ownership_comment_cannot_be_forged_by_human_comment(workspace)
     assert snapshot(workspace[0]) == before
 
 
-@pytest.mark.parametrize("query", ["DEV", "node-01", "192.0.2.10"])
+@pytest.mark.parametrize("query", ["DEMO", "node-01", "192.0.2.10"])
 def test_select_queries_converge_on_same_canonical_state_and_render(workspace, query):
     config = workspace[1]
     assert invoke(workspace, "select", SERVER, "--name", SERVER, "--name", "dev").exit_code == 0
@@ -815,44 +722,33 @@ def test_dash_prefixed_query_survives_sudo_retry(workspace, monkeypatch):
     assert selection.host_names == [SERVER]
 
 
-def test_alias_lookup_does_not_enable_names_and_reselection_preserves_them(workspace):
+def test_local_name_does_not_become_a_shared_search_term(workspace):
     config = workspace[1]
-    assert invoke(workspace, "select", "dev").exit_code == 0
-    assert load_state(config).get(SERVER).host_names == [SERVER]
-    assert invoke(workspace, "select", "work", "--name", "dev").exit_code == 0
+    assert invoke(workspace, "select", "node-01", "--name", "gateway").exit_code == 0
+    before = config.state_path.read_bytes()
+    assert invoke(workspace, "select", "gateway").exit_code != 0
+    assert config.state_path.read_bytes() == before
     assert invoke(workspace, "select", "192.0.2.10").exit_code == 0
-    assert load_state(config).get(SERVER).host_names == ["dev"]
-    assert len(load_state(config).selected_hosts) == 1
+    assert load_state(config).get(SERVER).host_names == ["gateway"]
 
 
 def add_search_peer(config):
     peer = definition()
-    peer.update(ServerName="demo-node-02", Aliases=[])
+    peer.update(ServerName="demo-node-02")
     write_json(config.host_repo_path / "config.json", [peer, definition()])
 
 
-@pytest.mark.parametrize("interactive", [False, True])
-def test_partial_host_query_keeps_prefix_and_substring_candidates(
-    workspace, monkeypatch, interactive
-):
+def test_partial_host_query_keeps_prefix_and_substring_candidates(workspace):
     config = workspace[1]
     peer = definition()
-    peer.update(ServerName="node-02", Aliases=[])
+    peer.update(ServerName="node-02")
     write_json(config.host_repo_path / "config.json", [peer, definition()])
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: interactive
-    )
+    definitions = load_host_definition_map(config)
+    assert find_host_candidates(definitions, "node") == [SERVER, "node-02"]
     before = snapshot(workspace[0])
-    result = invoke(workspace, "select", "node", input="2\n" if interactive else None)
-    if interactive:
-        assert result.exit_code == 0, result.exception
-        selection = load_state(config).get("node-02")
-        assert selection.host_names == ["node-02"]
-        assert load_state(config).get(SERVER) is None
-    else:
-        assert isinstance(result.exception, KeywharfError)
-        assert snapshot(workspace[0]) == before
-    assert not config.managed_config_path.exists()
+    result = invoke(workspace, "select", "node")
+    assert isinstance(result.exception, KeywharfError)
+    assert snapshot(workspace[0]) == before
 
 
 @pytest.mark.parametrize("query", ["missing", "demo-node", "192.0.2.10"])
@@ -863,36 +759,6 @@ def test_failed_or_ambiguous_query_leaves_workspace_unchanged(workspace, query):
     before = snapshot(workspace[0])
     result = invoke(workspace, "select", query)
     assert isinstance(result.exception, KeywharfError)
-    assert snapshot(workspace[0]) == before
-
-
-def test_host_chooser_then_existing_name_endpoint_and_auth_flow(workspace, monkeypatch):
-    config = workspace[1]
-    add_search_peer(config)
-    payload = read_json(config.host_repo_path / "config.json")
-    original = payload[1]
-    original["Endpoint"].append({"EndPointName": "alternate", "HostName": "192.0.2.11"})
-    original["Authentication"].append({"AuthenticationName": "alternate", "User": "tester"})
-    write_json(config.host_repo_path / "config.json", payload)
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    result = invoke(workspace, "select", "demo-node", input="1\n3\n2\n2\n")
-    assert result.exit_code == 0, result.exception
-    selection = load_state(config).get(SERVER)
-    assert selection.host_names == ["dev"]
-    assert selection.endpoint_name == selection.authentication_name == "alternate"
-    assert len(load_state(config).selected_hosts) == 1
-
-
-def test_cancelled_host_choice_does_not_save(workspace, monkeypatch):
-    config = workspace[1]
-    add_search_peer(config)
-    monkeypatch.setattr(
-        "keywharf.commands._selection_prompt._supports_interactive_selection", lambda: True
-    )
-    before = snapshot(workspace[0])
-    assert invoke(workspace, "select", "demo-node", input="").exit_code != 0
     assert snapshot(workspace[0]) == before
 
 

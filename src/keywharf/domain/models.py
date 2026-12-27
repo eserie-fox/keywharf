@@ -98,6 +98,23 @@ class SelectedHostState:
         }
 
 
+def validate_name_groups(
+    groups: list[tuple[str, list[str]]], *, reserve_owners: bool = False
+) -> None:
+    """Owners can repeat exactly. Enabled names must be globally disjoint."""
+    owners: dict[str, str] = {}
+    enabled: set[str] = set()
+    for server, _ in groups:
+        if owners.setdefault(server.casefold(), server) != server:
+            raise ValueError(f"Ambiguous owner spelling for '{server}'")
+    for server, names in groups:
+        for name in normalize_host_names(server, names):
+            folded = name.casefold()
+            if folded in enabled or (reserve_owners and owners.get(folded, server) != server):
+                raise ValueError(f"Ambiguous or duplicate SSH name '{name}'")
+            enabled.add(folded)
+
+
 @dataclass(slots=True)
 class LocalState:
     version: int = STATE_SCHEMA_VERSION
@@ -109,59 +126,70 @@ class LocalState:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> LocalState:
-        # Missing version is the explicitly supported legacy-v1 input form.
-        version = payload.get("version", 1)
-        if type(version) is not int or version not in (1, STATE_SCHEMA_VERSION):
+        version = payload.get("version")
+        if type(version) is not int or version != STATE_SCHEMA_VERSION:
             raise ValueError(f"Unsupported state file version {version!r}")
-        selected_hosts_payload = payload.get("selected_hosts", [])
-        if not isinstance(selected_hosts_payload, list):
-            raise ValueError("selected_hosts must be a list")
-        entries: list[SelectedHostState] = []
-        for item in selected_hosts_payload:
-            if not isinstance(item, dict):
-                raise ValueError("selected_hosts entries must be objects")
-            if version == 1:
-                if "host_names" in item:
-                    raise ValueError("v1 state must not contain host_names")
-                item = {**item, "host_names": [item.get("server_name")]}
-            entries.append(SelectedHostState.from_dict(item))
-        names = [item.server_name.casefold() for item in entries]
-        if len(set(names)) != len(names):
-            raise ValueError("duplicate selection in state")
-        return cls(
-            version=STATE_SCHEMA_VERSION,
-            selected_hosts=entries,
-        )
+        items = payload.get("selected_hosts")
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise ValueError("selected_hosts must be a list of objects")
+        entries = [SelectedHostState.from_dict(item) for item in items]
+        validate_name_groups([(s.server_name, s.host_names) for s in entries])
+        return cls(selected_hosts=sorted(entries, key=lambda s: (s.server_name, s.host_names)))
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "version": self.version,
             "selected_hosts": [
-                item.to_dict()
-                for item in sorted(self.selected_hosts, key=lambda current: current.server_name)
+                s.to_dict()
+                for s in sorted(self.selected_hosts, key=lambda s: (s.server_name, s.host_names))
             ],
         }
 
+    def for_server(self, server_name: str) -> list[SelectedHostState]:
+        return [s for s in self.selected_hosts if s.server_name == server_name]
+
     def get(self, server_name: str) -> SelectedHostState | None:
-        for item in self.selected_hosts:
-            if item.server_name == server_name:
-                return item
-        return None
+        entries = self.for_server(server_name)
+        if len(entries) > 1:
+            raise ValueError(f"Multiple selections for '{server_name}'")
+        return entries[0] if entries else None
 
-    def upsert(self, selection: SelectedHostState) -> None:
-        for index, item in enumerate(self.selected_hosts):
-            if item.server_name == selection.server_name:
-                self.selected_hosts[index] = selection
-                break
+    def upsert(self, selection: SelectedHostState, *, add: bool = False) -> None:
+        existing = self.for_server(selection.server_name)
+        if add and selection in existing:
+            return
+        if existing and not add:
+            target = next(
+                (s for s in existing if len(existing) == 1 or s.host_names == selection.host_names),
+                None,
+            )
+            if target is None:
+                raise ValueError("Specify one complete existing name set or use --add")
+            remaining = [s for s in self.selected_hosts if s is not target]
         else:
-            self.selected_hosts.append(selection)
-        self.selected_hosts.sort(key=lambda current: current.server_name)
+            remaining = self.selected_hosts
+        candidates = [*remaining, selection]
+        validate_name_groups([(s.server_name, s.host_names) for s in candidates])
+        self.selected_hosts = candidates
+        self.selected_hosts.sort(key=lambda s: (s.server_name, s.host_names))
 
-    def remove(self, server_name: str) -> SelectedHostState | None:
-        for index, item in enumerate(self.selected_hosts):
-            if item.server_name == server_name:
-                return self.selected_hosts.pop(index)
-        return None
+    def remove(self, server_name: str, *, name: str | None = None) -> list[SelectedHostState]:
+        entries = self.for_server(server_name)
+        if name is None:
+            self.selected_hosts = [s for s in self.selected_hosts if s.server_name != server_name]
+            return entries
+        for entry in entries:
+            if name in entry.host_names:
+                if len(entry.host_names) == 1:
+                    self.selected_hosts.remove(entry)
+                else:
+                    entry.host_names.remove(name)
+                return [
+                    SelectedHostState(
+                        server_name, [name], entry.endpoint_name, entry.authentication_name
+                    )
+                ]
+        return []
 
 
 @dataclass(slots=True)
@@ -262,30 +290,31 @@ class HostExtraConfig:
 @dataclass(slots=True)
 class HostDefinition:
     server_name: str | None = None
-    aliases: list[str] = field(default_factory=list)
     comment: str | None = None
     endpoints: list[HostEndpointOption] = field(default_factory=list)
     authentication: list[HostAuthenticationOption] = field(default_factory=list)
     extra_config: list[HostExtraConfig] = field(default_factory=list)
 
-    def validate_names(self) -> None:
+    # Preserve unmanaged repository metadata across edits without exposing it to clients.
+    unmanaged_fields: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def validate_server_name(self) -> None:
         if self.server_name is not None:
             validate_ssh_name(self.server_name)
-        validate_name_list(self.aliases, label="Aliases")
-        if self.server_name is not None and any(
-            name.casefold() == self.server_name.casefold() for name in self.aliases
-        ):
-            raise ValueError("Aliases must not repeat ServerName")
 
     def __post_init__(self) -> None:
-        self.validate_names()
+        self.validate_server_name()
         self.comment = normalize_comment(self.comment)
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> HostDefinition:
         return cls(
             server_name=payload.get("ServerName"),
-            aliases=payload.get("Aliases", []),
+            unmanaged_fields={
+                key: value
+                for key, value in payload.items()
+                if key not in {"ServerName", "Comment", "Endpoint", "Authentication", "ExtraConfig"}
+            },
             comment=normalize_comment(payload.get("Comment")),
             endpoints=[HostEndpointOption.from_dict(item) for item in payload.get("Endpoint", [])],
             authentication=[
@@ -299,11 +328,9 @@ class HostDefinition:
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {}
-        self.validate_names()
+        self.validate_server_name()
         if self.server_name is not None:
             payload["ServerName"] = self.server_name
-        if self.aliases:
-            payload["Aliases"] = list(self.aliases)
         comment = normalize_comment(self.comment)
         if comment is not None:
             payload["Comment"] = comment

@@ -3,26 +3,16 @@
 from __future__ import annotations
 
 from keywharf.domain.comments import normalize_comment, validate_comment
-from keywharf.domain.models import SSHHostConfig, normalize_host_names
+from keywharf.domain.models import SSHHostConfig, normalize_host_names, validate_name_groups
 from keywharf.storage.ssh_files import MANAGED_SSH_HEADER
 
 OWNER_COMMENT = "# keywharf-owner: "
 
 
 def validate_managed_hosts(hosts: list[SSHHostConfig]) -> None:
-    owners: set[str] = set()
-    names: dict[str, str] = {}
-    for host in hosts:
-        owner = host.server_name.casefold()
-        if owner in owners:
-            raise ValueError(f"Duplicate managed ownership for '{host.server_name}'")
-        owners.add(owner)
-        enabled = normalize_host_names(host.server_name, host.host_names)
-        for name in [host.server_name, *enabled]:
-            folded = name.casefold()
-            if folded in names and names[folded] != owner:
-                raise ValueError(f"Ambiguous managed SSH name '{name}'")
-            names[folded] = owner
+    validate_name_groups(
+        [(host.server_name, host.host_names) for host in hosts], reserve_owners=True
+    )
 
 
 def _indented(indent: int, text: str) -> str:
@@ -66,7 +56,7 @@ def render_host_config(host: SSHHostConfig, indent: int = 0) -> str:
 def render_ssh_config(hosts: list[SSHHostConfig]) -> str:
     validate_managed_hosts(hosts)
     lines = [MANAGED_SSH_HEADER]
-    for host in sorted(hosts, key=lambda item: item.server_name or ""):
+    for host in sorted(hosts, key=lambda item: (item.server_name, item.host_names)):
         lines.append("")
         lines.append(render_host_config(host).rstrip())
     lines.append("")

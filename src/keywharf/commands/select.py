@@ -10,14 +10,16 @@ from keywharf.commands._privilege import (
     raise_for_missing_privileges,
 )
 from keywharf.commands._selection_prompt import (
-    complete_host_names,
     complete_host_selector,
     complete_selection_names,
+    prompt_selections,
+    supports_interactive_selection,
 )
 from keywharf.commands.context import get_host_definitions, get_manager_config
 from keywharf.services.selections import (
     analyze_select_root_requirements,
     load_selected_state,
+    replace_host_selections,
     select_host,
 )
 
@@ -27,7 +29,7 @@ def register(app: typer.Typer) -> None:
     def select_command(
         ctx: typer.Context,
         server_name: str = typer.Argument(
-            ..., help="Host query: ServerName, alias, or endpoint hostname (exact or partial)."
+            ..., help="Search ServerName or endpoint hostname by full or partial match."
         ),
         endpoint: str | None = typer.Option(
             None,
@@ -46,7 +48,10 @@ def register(app: typer.Typer) -> None:
             ),
         ),
         names: list[str] | None = typer.Option(
-            None, "--name", help="Enable this literal SSH name; repeat to replace the enabled set."
+            None, "--name", help="Set a local SSH name. Repeat for each name in this group."
+        ),
+        add: bool = typer.Option(
+            False, "--add", help="Add a separate selection with new --name values."
         ),
         sudo: bool = typer.Option(
             False,
@@ -54,7 +59,7 @@ def register(app: typer.Typer) -> None:
             help="Re-exec the full command via sudo when root is required.",
         ),
     ) -> None:
-        """Upsert one desired host selection into local state."""
+        """Choose SSH names and connections for one server."""
 
         invocation = build_command_invocation(ctx)
         if maybe_reexec_with_sudo(
@@ -74,27 +79,47 @@ def register(app: typer.Typer) -> None:
         )
         host_definitions = get_host_definitions(ctx)
         server_name = complete_host_selector(host_definitions, query=server_name)
-        host_names = complete_host_names(
-            host_definitions,
-            server_name=server_name,
-            requested_names=names or None,
-            previous=load_selected_state(config).get(server_name),
-        )
-        endpoint_name, authentication_name = complete_selection_names(
-            host_definitions,
-            server_name=server_name,
-            endpoint_name=endpoint,
-            authentication_name=auth,
-        )
-        _, selection = select_host(
-            config,
-            host_definitions,
-            server_name=server_name,
-            endpoint_name=endpoint_name,
-            authentication_name=authentication_name,
-            host_names=host_names,
-        )
+        if not names and not add and supports_interactive_selection():
+            previous = load_selected_state(config).for_server(server_name)
+            selections = prompt_selections(
+                host_definitions,
+                server_name=server_name,
+                endpoint_name=endpoint,
+                authentication_name=auth,
+            )
+            removed = {name for item in previous for name in item.host_names} - {
+                name for item in selections for name in item.host_names
+            }
+            if removed:
+                typer.confirm(
+                    f"Remove {', '.join(sorted(removed))} from '{server_name}'?",
+                    default=False,
+                    abort=True,
+                )
+            replace_host_selections(
+                config,
+                host_definitions,
+                server_name=server_name,
+                selections=selections,
+                previous=previous,
+            )
+        else:
+            endpoint_name, authentication_name = complete_selection_names(
+                host_definitions,
+                server_name=server_name,
+                endpoint_name=endpoint,
+                authentication_name=auth,
+            )
+            select_host(
+                config,
+                host_definitions,
+                server_name=server_name,
+                endpoint_name=endpoint_name,
+                authentication_name=authentication_name,
+                host_names=names or None,
+                add=add,
+            )
         typer.echo(
-            f"Selected '{selection.server_name}' in local state. "
+            f"Saved selections for '{server_name}'. "
             "Run 'keywharf apply' to materialize the managed config."
         )

@@ -72,8 +72,8 @@ keywharf --workspace <path> install-include
 | `repo host endpoint add/update/remove` | edit endpoint options only | yes |
 | `repo host auth list/show` | inspect named authentication options for one host | no |
 | `repo host auth add/update/remove` | edit authentication options only | yes |
-| `select` | upsert one desired selection from the host repo into state | yes |
-| `deselect` | remove one desired selection from state | yes |
+| `select` | reselect a server interactively or specify a group by name | yes |
+| `deselect` | remove one enabled SSH name or all selections for a server | yes |
 | `validate` | validate config, host repo, state, and include warnings | no |
 | `render` | preview the desired managed SSH config | no |
 | `apply` | validate, render, copy keys, replace managed config | yes |
@@ -171,58 +171,70 @@ Behavior:
 - GitPython drives the required system Git executable, so system credential helpers and SSH settings still apply
 - normal commands do not rewrite the main SSH config
 
-## Selecting SSH Names and Editing Aliases
+## Selecting local SSH names
 
-`select <query>` searches server names, declared aliases, and endpoint hostnames. Matching ignores
-case and outer query whitespace. It uses the first nonempty tier: exact server name/alias, exact
-endpoint hostname, then all substring matches across all three fields. Prefix matches participate
-in the same partial-match tier, so they never hide other substring candidates. Empty queries fail.
-Matching several fields/endpoints on the same host still yields one host candidate.
+`select <query>` searches canonical server names and endpoint hostnames. The first nonempty
+tier wins. Exact canonical names come first, followed by exact endpoint hostnames, then substring
+matches in either field. Matching ignores case and outer query whitespace. Each matching server
+appears once. A terminal lets you choose among matches. In a script, pass a more specific query.
 
-One candidate proceeds to the normal name/endpoint/authentication choices. Multiple candidates
-produce a numbered host chooser showing canonical names, aliases, and hostnames in a terminal.
-Without a terminal, ambiguity fails with canonical candidates; use one of those names or a more
-specific query. No match and cancellation leave state unchanged. Typo matching is not performed.
+For example, `select node-01` can find `demo-node-01`. Giving a connection the local name `dev`
+lets you run `ssh dev`. It does not add `dev` to the shared repository or the search index.
+Finding a host by its endpoint hostname does not choose that endpoint.
 
-Discovery only identifies a host: searching an alias does not enable it, and searching an endpoint
-hostname does not select that endpoint. Use `--name` and `--endpoint` explicitly as needed:
+### Select a complete set in a terminal
+
+Run `keywharf select demo-node-01`. Start fresh each time, even if the server already has
+several connections.
+
+1. Choose an endpoint and authentication. Single options are automatic.
+2. Enter local SSH names for this connection, separated by spaces. For example, enter
+   `demo-node-01 dev` to use both names. The first connection defaults to the canonical name.
+3. Add another connection to choose its endpoint, authentication and names, or finish.
+
+If you pass `--endpoint` or `--auth` without `--name`, that option applies to all groups in this
+session. The client never infers an endpoint or authentication from the spelling of a name.
+
+Keywharf lists omitted names and asks before removing them. Cancelling, declining, or failing
+validation leaves the old state intact. Only this host's selections are replaced, in one write.
+Use `deselect demo-node-01` to remove every group. Review `render` and run `apply` to change SSH.
+Clearing the final managed block requires `apply --allow-empty`.
+
+### Explicit selections and scripts
+
+Repeated `--name` values define one group. With one existing group, they replace its enabled set.
+Without a terminal or `--name`, the first selection enables the canonical name. Reselecting a
+single group preserves its names. Multiple existing groups require an explicit name set in scripts.
+Ambiguous endpoint or authentication choices require the corresponding flag.
+
+Declare the connection options in the host repo first. Each local group generates one SSH block.
 
 ```bash
-keywharf select dev --endpoint direct --auth developer --name demo-node-01 --name dev
-# A unique substring works even without a declared short alias:
-keywharf select node-01 --endpoint direct --auth developer
+keywharf select demo-node-01 --name demo-node-01 --name dev --endpoint direct --auth developer
+keywharf select demo-node-01 --add --name alternate --endpoint second --auth developer
+keywharf local show demo-node-01 --json
+keywharf render
+keywharf apply
 ```
 
-```bash
-keywharf repo host add demo-node-01 --alias dev --alias work
-# Add endpoint/authentication options separately; aliases do not complete a host shell.
-keywharf select demo-node-01 --endpoint direct --auth developer --name demo-node-01 --name dev
-keywharf select demo-node-01 --endpoint direct --auth developer --name dev
-keywharf repo host update demo-node-01 --alias dev
-keywharf repo host update demo-node-01 --clear-aliases
-```
+- `--add` requires at least one explicit `--name`. Use new local names.
+  Repeating the exact same selection is safe. Any other overlap fails before the state write.
+- With several groups in a script, specify every name in one group without `--add` to update its
+  endpoint or authentication. Omitting the names or combining names across groups fails.
+- `deselect demo-node-01 --name alternate` drops one name. An empty group disappears.
+  `deselect demo-node-01` removes all groups for this server. Run `apply` to update the fragment.
+- `local list` reports one status per block. `local show <server> --json` returns `server_name`
+  and a `blocks` array, even for one block. Each entry includes `desired_block` and `current_block`.
 
-Repeated `--name` **replaces** the enabled set. Duplicate, malformed, or undeclared names fail
-before saving. Without `--name`, noninteractive first selection enables only `ServerName`, and
-reselection preserves the enabled set, including when endpoint/authentication choices change.
-In a terminal, multiple available names produce a numbered multi-selection prompt accepting
-comma-separated numbers. Enter accepts the canonical-only or previous selection default. Explicit
-names or a single available name suppress this prompt. Cancellation/EOF leaves state unchanged.
-A stale enabled name requires explicit `--name` replacement, even in an interactive terminal.
-Endpoint/authentication singleton and noninteractive ambiguity rules remain unchanged.
+### Ownership and uniqueness
 
-On host add, omitted `--alias` means no aliases. On update, omission preserves aliases, repeated
-`--alias` replaces them, and `--clear-aliases` empties them. Replacement and clearing conflict.
-Failed edits leave the file unchanged. Edits preserve unrelated fields and array order; they do
-not alter local state or run `apply`. Removal/rename warnings identify affected local selections.
-Other management selectors (`repo host ...`, `local show`, `deselect`, and their facades) require
-canonical `ServerName`. Saved selections and render/apply resolution always use canonical identity.
+Names are local to this workspace. Use literal names unique across all enabled groups,
+ignoring case. Each canonical `ServerName` is reserved for its own host, even if unselected.
+The canonical name is optional in the generated SSH block.
 
-Repo JSON includes `Aliases` when non-empty. Local `selection` JSON includes `host_names`.
-Rendered/current/desired SSH objects now use `server_name` and `host_names` instead of the old
-single `name` field. Human repo views show available aliases; local views show enabled names.
-The read-only convenience facades return the same shapes as their canonical commands. Repeated
-`--name` and `--alias` survive sudo reconstruction as separate options.
+Management commands (`repo host ...`, `local show`, `deselect`, and their facades) require the
+canonical `ServerName`. Local `selection` JSON includes `host_names`. Rendered, current and
+desired SSH objects carry both `server_name` and `host_names`.
 
-See [configuration](configuration.md#state-upgrade-and-coordinated-rollout) for v1 conversion,
-state-write timing, rename consequences, and software-first rollout/downgrade limitations.
+See [configuration](configuration.md#state-upgrade-and-coordinated-rollout) for workspace
+requirements, state writes, and canonical renames.

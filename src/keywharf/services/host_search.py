@@ -28,13 +28,13 @@ def find_host_candidates(host_definitions: Mapping[str, HostDefinition], query: 
 
 
 def _match_rank(server_name: str, host: HostDefinition, query: str) -> int | None:
-    names = [name.casefold() for name in [server_name, *host.aliases]]
+    canonical = server_name.casefold()
     addresses = [endpoint.hostname.casefold() for endpoint in host.endpoints if endpoint.hostname]
-    if query in names:
+    if query == canonical:
         return 0
     if query in addresses:
         return 1
-    fields = [*names, *addresses]
+    fields = [canonical, *addresses]
     if any(query in value for value in fields):
         return 2
     return None

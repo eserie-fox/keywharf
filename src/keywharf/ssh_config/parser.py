@@ -1,4 +1,4 @@
-"""Parser for Keywharf's managed fragment, including its legacy single-name format."""
+"""Parser for Keywharf-managed SSH blocks with explicit ownership."""
 
 from __future__ import annotations
 
@@ -45,10 +45,9 @@ def parse_ssh_config(ssh_config_content: str) -> list[SSHHostConfig]:
             if current is not None:
                 hosts.append(current)
             names = value.split()
-            if pending_owner is None and len(names) != 1:
-                raise ValueError(f"Multi-name Host lacks canonical ownership at line {lineno}")
-            # Only the previous single-name format has implicit ownership.
-            owner = pending_owner if pending_owner is not None else validate_ssh_name(names[0])
+            if pending_owner is None:
+                raise ValueError(f"Host lacks canonical ownership at line {lineno}")
+            owner = pending_owner
             current = SSHHostConfig(
                 server_name=owner,
                 host_names=normalize_host_names(owner, names),

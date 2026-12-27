@@ -59,7 +59,9 @@ def persist_host_definitions(
     validation = validate_host_repo_structure(config, host_definitions, allow_empty=True)
     if validation.errors:
         raise KeywharfError("\n".join(validation.errors))
-    write_host_repo_entries(config, [host.to_dict() for host in host_definitions])
+    write_host_repo_entries(
+        config, [host.unmanaged_fields | host.to_dict() for host in host_definitions]
+    )
 
 
 def find_host_index(
@@ -165,7 +167,6 @@ def build_selection_warnings(
     old_server_name: str | None = None,
     new_server_name: str | None = None,
     removed_server_name: str | None = None,
-    removed_aliases: list[str] | None = None,
     old_endpoint_name: str | None = None,
     new_endpoint_name: str | None = None,
     removed_endpoint_name: str | None = None,
@@ -182,14 +183,6 @@ def build_selection_warnings(
     target_server_name = old_server_name or new_server_name
 
     for selection in state.selected_hosts:
-        if selection.server_name == target_server_name and any(
-            name in selection.host_names for name in removed_aliases or []
-        ):
-            warnings.append(
-                f"Local state still enables removed aliases for '{target_server_name}'. "
-                f"Run 'keywharf select {target_server_name} --name <declared-name>' "
-                "with an explicit replacement set."
-            )
         if removed_server_name is not None and selection.server_name == removed_server_name:
             warnings.append(
                 f"Local state still selects '{removed_server_name}'. Run "

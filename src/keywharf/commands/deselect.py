@@ -23,13 +23,16 @@ def register(app: typer.Typer) -> None:
         server_name: str = typer.Argument(
             ..., help="Selected host name to remove from local state."
         ),
+        name: str | None = typer.Option(
+            None, "--name", help="Remove only this enabled SSH name from the server."
+        ),
         sudo: bool = typer.Option(
             False,
             "--sudo",
             help="Re-exec the full command via sudo when root is required.",
         ),
     ) -> None:
-        """Remove one desired host selection from local state."""
+        """Remove all selections for a server, or one SSH name."""
 
         invocation = build_command_invocation(ctx)
         if maybe_reexec_with_sudo(
@@ -47,8 +50,9 @@ def register(app: typer.Typer) -> None:
             invocation=invocation,
             subject="the state file",
         )
-        _, selection = deselect_host(config, server_name=server_name)
+        deselect_host(config, server_name=server_name, name=name)
+        target = server_name if name is None else f"{server_name} ({name})"
         typer.echo(
-            f"Deselected '{selection.server_name}' from local state. "
+            f"Deselected '{target}' from local state. "
             "Run 'keywharf apply' to materialize the managed config."
         )
