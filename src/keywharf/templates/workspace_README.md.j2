@@ -54,8 +54,12 @@ keywharf --workspace {{ workspace_root }} repo host update demo-node-01 --alias 
 keywharf --workspace {{ workspace_root }} select demo-node-01 --name demo-node-01 --name dev
 ```
 
-Each selection generates one SSH block with its own endpoint and authentication. To add another
-block for the same host, use a disjoint set of declared names. For example, after defining a
+In a terminal, `keywharf --workspace {{ workspace_root }} select demo-node-01` lets you choose
+all the connections to keep. Pick one or more names per connection, then its endpoint and
+authentication. Continue with the remaining names or press Enter to finish. Confirm any removals.
+Only this server's local selections change. Names in the shared repo have no fixed endpoint.
+
+To add a block explicitly, use a disjoint set of declared names. For example, after defining a
 `second` endpoint and a `developer` authentication, run the following commands.
 
 ```bash
@@ -63,7 +67,7 @@ keywharf --workspace {{ workspace_root }} select demo-node-01 --add --name work 
 keywharf --workspace {{ workspace_root }} render
 ```
 
-For one selection, `--name` replaces the enabled names. With several selections, give the full set
+For one selection, `--name` replaces the enabled names. In scripts with several groups, give the full set
 of names for the group to update. Remove one name with `deselect demo-node-01 --name work` or all
 groups with `deselect demo-node-01`. Run `apply` to materialize changes.
 

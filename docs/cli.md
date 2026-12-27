@@ -72,7 +72,7 @@ keywharf --workspace <path> install-include
 | `repo host endpoint add/update/remove` | edit endpoint options only | yes |
 | `repo host auth list/show` | inspect named authentication options for one host | no |
 | `repo host auth add/update/remove` | edit authentication options only | yes |
-| `select` | select a group of SSH names or add a separate group with `--add` | yes |
+| `select` | reselect a server interactively or specify a group by name | yes |
 | `deselect` | remove one enabled SSH name or all selections for a server | yes |
 | `validate` | validate config, host repo, state, and include warnings | no |
 | `render` | preview the desired managed SSH config | no |
@@ -202,16 +202,32 @@ keywharf repo host update demo-node-01 --alias dev
 keywharf repo host update demo-node-01 --clear-aliases
 ```
 
-For a single selection, repeated `--name` **replaces** the enabled set. Duplicate, malformed, or undeclared names fail
-before saving. Without `--name`, noninteractive first selection enables only `ServerName`, and
-reselection preserves the enabled set, including when endpoint/authentication choices change.
-In a terminal, multiple available names produce a numbered multi-selection prompt accepting
-comma-separated numbers. Enter accepts the canonical-only or previous selection default. Explicit
-names or a single available name suppress this prompt. Cancellation/EOF leaves state unchanged.
-Remove a stale name using `deselect <server> --name <old-name>` or replace the single selection.
-Endpoint/authentication singleton and noninteractive ambiguity rules remain unchanged.
+### Select a complete set in a terminal
 
-### Multiple selections for a server
+Run `keywharf select demo-node-01`. Start fresh each time, even if the server already has
+several connections. A query such as `keywharf select dev` can find the same server.
+
+1. Choose the names that will share one connection by entering their numbers separated by commas.
+2. Choose an endpoint and authentication for this group. Single options are automatic.
+3. Choose another group from the remaining names, or press Enter to finish. The original numbers
+   stay the same. When no names remain, the selection is complete.
+
+The canonical name is automatic when the host has no aliases. You can fix a stale name by selecting
+its replacement from the current definition. The client never infers an endpoint from a name.
+If you pass `--endpoint` or `--auth` without `--name`, that option applies to every group you choose.
+
+Keywharf lists omitted names and asks before removing them. Finishing with no names selected
+can clear this host after confirmation. Cancelling, declining, or failing validation leaves the
+old state intact. Only this host's selections are replaced, in one write. Review `render` and run
+`apply` to change SSH. Clearing the final managed block still requires `apply --allow-empty`.
+
+### Explicit selections and scripts
+
+Repeated `--name` values define one group. With one existing group, they replace its enabled set.
+Duplicate, malformed, or undeclared names fail before saving. Without a terminal or `--name`, the
+first selection enables the canonical name. Reselecting a single group preserves its enabled names.
+Multiple existing groups require an explicit name set in scripts. Ambiguous endpoint or authentication
+choices require the corresponding flag.
 
 Declare the names and connection options in the host repo first. Each selection creates a separate
 SSH block. An alias can use a different address, port, user, or key from the canonical name.
@@ -226,7 +242,7 @@ keywharf apply
 
 - `--add` requires at least one explicit `--name`. All names must be declared and unused.
   Repeating the exact same selection is safe. Any other overlap fails before the state write.
-- With several groups, specify every name in one existing group without `--add` to update its
+- With several groups in a script, specify every name in one group without `--add` to update its
   endpoint or authentication. Omitting the names or combining names across groups fails.
 - `deselect demo-node-01 --name alternate` drops one name. An empty group disappears.
   `deselect demo-node-01` removes all groups for this server. Run `apply` to update the fragment.

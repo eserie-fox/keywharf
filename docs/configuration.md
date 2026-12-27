@@ -121,7 +121,7 @@ The v2 file has one row per selected SSH block. Two rows may refer to the same h
 - All names in one block use that block's endpoint and authentication. All blocks for a host share
   its managed-key directory. A shared key is copied once. Use distinct basenames for different keys.
 - adding a shared alias never enables it on an existing client
-- remove stale names with `deselect <server> --name <name>` before selecting their replacements
+- Reselect the host in a terminal to replace stale names, or use `deselect <server> --name <name>`.
 - selectors are name-based, not index-based
 - `endpoint_name` and `authentication_name` are optional name-based selector fields
 - `endpoint_name` may be `null` only for a singleton endpoint set

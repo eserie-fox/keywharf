@@ -70,9 +70,16 @@ If the manager config lives outside the default workspace root, use `--config <p
 
 ## Canonical Identity and SSH Names
 
-One `ServerName` owns the host definition and its keys. Declare additional SSH names in `Aliases`.
-Each local selection enables one group of names with its own endpoint and authentication. In an
-initialized workspace, the following example makes `ssh dev` and `ssh alternate` available together.
+Each `ServerName` owns a host definition and its keys. The host repo lists available SSH names,
+endpoints and authentication options independently. Each client combines them locally.
+
+In a terminal, run `keywharf select demo-node-01`. Choose one or more names for a connection,
+then choose its endpoint and authentication. Repeat for another group or press Enter to finish.
+This replaces that server's entire local selection. If any names would be removed, review the
+list and confirm. Run `keywharf apply` when ready to update SSH.
+
+The following explicit commands make `ssh dev` and `ssh alternate` available together in an
+initialized workspace. These flags also work in scripts.
 
 ```bash
 keywharf repo host add demo-node-01 --alias dev --alias alternate

@@ -102,6 +102,12 @@ validate the case-insensitive repository namespace before resolution or writes, 
 shells. Completeness remains separate: `validate` checks all definitions; render/apply require
 selected definitions to be complete. CRUD preserves shared arrays and aliases on unrelated edits.
 
+The shared definition has independent lists of names, endpoints, and authentication options.
+Only a client's selection associates a group of names with an endpoint and authentication.
+Interactive selection collects new groups from the definition. Previous choices provide removal
+warnings and a check for state changes during prompting. The service verifies the complete set
+and replaces that owner's rows together. It leaves other owners and managed artifacts alone.
+
 Each flat v2 state entry describes one desired block. A canonical owner can repeat. An enabled SSH
 name can belong to only one block. State and managed fragments both enforce this invariant. Every
 `Host` directive must carry explicit `# keywharf-owner: <ServerName>` metadata. The parser separates

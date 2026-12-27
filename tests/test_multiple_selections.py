@@ -11,10 +11,12 @@ from typer.testing import CliRunner
 
 from keywharf.cli import app
 from keywharf.domain.errors import KeywharfError
-from keywharf.domain.models import LocalState
+from keywharf.domain.models import LocalState, SelectedHostState
 from keywharf.services.apply import apply_selected_state
+from keywharf.services.host_definitions import load_host_definition_map
 from keywharf.services.local_view import list_local_statuses
 from keywharf.services.render import render_selected_state
+from keywharf.services.selections import replace_host_selections
 from keywharf.services.validate import validate_workspace
 from keywharf.ssh_config.parser import parse_ssh_config
 from keywharf.storage.state_store import load_state
@@ -236,7 +238,98 @@ def test_distinct_sources_must_not_overwrite_shared_target(setup):
     write_json(repo / "config.json", defs)
     cli("select", "node", "--add", "--name", "audit", "--endpoint", "first", "--auth", "bob")
     assert not validate_workspace(config).ok
+    current = load_state(config).for_server("node")
+    state_before = config.state_path.read_bytes()
+    with pytest.raises(KeywharfError):
+        replace_groups(config, current)
+    assert config.state_path.read_bytes() == state_before
     with pytest.raises(KeywharfError, match="Different identity files"):
         apply_selected_state(config)
     assert config.managed_config_path.read_bytes() == before
     assert (config.managed_keys_dir / "node/alice").read_text() == "Synthetic fixture alice"
+
+
+def replace_groups(config, groups, *, previous=None):
+    replace_host_selections(
+        config,
+        load_host_definition_map(config),
+        server_name="node",
+        previous=load_state(config).for_server("node") if previous is None else previous,
+        selections=groups,
+    )
+
+
+def test_reselect_replaces_only_one_owner_and_preserves_shared_options(setup):
+    config, cli = setup
+    repo = config.host_repo_path / "config.json"
+    definitions = read_json(repo)
+    peer = {**definitions[0], "ServerName": "other", "Aliases": []}
+    write_json(repo, [*definitions, peer])
+    cli("select", "other", "--endpoint", "second", "--auth", "bob")
+    cli(*ADD)
+    cli("apply")
+    original_repo = repo.read_bytes()
+    original_output = config.managed_config_path.read_bytes()
+    other = load_state(config).get("other")
+
+    # Swap endpoints, regroup names and omit "dev" in a single replacement.
+    requested = [
+        SelectedHostState("node", ["node", "audit"], "second", "alice"),
+        SelectedHostState("node", ["alternate"], "first", "bob"),
+    ]
+    replace_groups(config, requested)
+    assert load_state(config).get("other") == other
+    assert config.managed_config_path.read_bytes() == original_output
+    assert repo.read_bytes() == original_repo
+    blocks = parse_ssh_config(render_selected_state(config).content)
+    assert {
+        tuple(h.host_names): (h.endpoint.port, h.authentication.user)
+        for h in blocks
+        if h.server_name == "node"
+    } == {("node", "audit"): (2200, "alice"), ("alternate",): (22, "bob")}
+
+    replace_groups(config, [requested[1]])
+    assert load_state(config).for_server("node") == [requested[1]]
+    replace_groups(config, [])
+    assert load_state(config).selected_hosts == [other]
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        SelectedHostState("node", ["dev"], "second", "bob"),
+        SelectedHostState("node", ["missing"], "second", "bob"),
+        SelectedHostState("node", ["audit"], "missing", "bob"),
+        SelectedHostState("node", ["audit"], "second", "missing"),
+        SelectedHostState("other", ["audit"], "second", "bob"),
+    ],
+)
+def test_invalid_second_group_leaves_all_prior_selections_intact(setup, invalid):
+    config, cli = setup
+    cli(*ADD)
+    before = config.state_path.read_bytes()
+    with pytest.raises(KeywharfError):
+        replace_groups(config, [SelectedHostState("node", ["dev"], "first", "alice"), invalid])
+    assert config.state_path.read_bytes() == before
+
+
+def test_reselection_rejects_stale_snapshot(setup):
+    config, cli = setup
+    original = load_state(config).for_server("node")
+    cli(*ADD)
+    before = config.state_path.read_bytes()
+    with pytest.raises(KeywharfError):
+        replace_groups(config, [], previous=original)
+    assert config.state_path.read_bytes() == before
+
+
+def test_reselect_can_remove_an_alias_that_no_longer_exists(setup):
+    config, _ = setup
+    repo = config.host_repo_path / "config.json"
+    definitions = read_json(repo)
+    definitions[0]["Aliases"].remove("dev")
+    write_json(repo, definitions)
+    chosen = SelectedHostState("node", ["node"], "first", "alice")
+    replace_groups(config, [chosen])
+    assert load_state(config).for_server("node") == [chosen]
+    assert validate_workspace(config).ok

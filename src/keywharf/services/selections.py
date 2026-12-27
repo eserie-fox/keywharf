@@ -9,7 +9,12 @@ from keywharf.domain.models import (
     LocalState,
     SelectedHostState,
 )
-from keywharf.services.host_definitions import resolve_selection, validate_host_repo_structure
+from keywharf.services.host_definitions import (
+    build_host_config_from_selection,
+    resolve_selection,
+    validate_host_repo_structure,
+)
+from keywharf.services.managed_hosts import identity_sources_by_target
 from keywharf.services.privilege import can_read_path, can_write_file, root_owned_hint
 from keywharf.storage.host_repo import host_repo_config_path
 from keywharf.storage.state_store import load_state, save_state
@@ -19,19 +24,35 @@ def load_selected_state(config: ResolvedManagerConfig) -> LocalState:
     return load_state(config)
 
 
-def previous_selection(
-    state: LocalState, server_name: str, host_names: list[str] | None, *, add: bool
-) -> SelectedHostState | None:
-    if host_names is not None:
-        return None
-    if add:
-        raise KeywharfError("--add requires at least one explicit --name.")
-    if len(state.for_server(server_name)) > 1:
-        raise KeywharfError(
-            f"Multiple selections for '{server_name}'. Pass --name for each name "
-            "of the group to update, or use --add with a new name."
-        )
-    return state.get(server_name)
+def replace_host_selections(
+    config: ResolvedManagerConfig,
+    host_definitions: dict[str, HostDefinition],
+    *,
+    server_name: str,
+    selections: list[SelectedHostState],
+    previous: list[SelectedHostState],
+) -> None:
+    """Replace one server's entire selection after validating every intended block."""
+    if server_name not in host_definitions:
+        raise KeywharfError(f"Unknown canonical ServerName: {server_name}")
+    validation = validate_host_repo_structure(config, list(host_definitions.values()))
+    if validation.errors:
+        raise KeywharfError("\n".join(validation.errors))
+
+    if any(selection.server_name != server_name for selection in selections):
+        raise KeywharfError("All selections must belong to the chosen server.")
+    hosts = []
+    for item in selections:
+        _, host = build_host_config_from_selection(config, host_definitions, item)
+        hosts.append(host)
+    identity_sources_by_target(hosts)
+
+    state = load_state(config)
+    if state.for_server(server_name) != previous:
+        raise KeywharfError(f"Selections for '{server_name}' changed. Run select again.")
+    state.remove(server_name)
+    state.selected_hosts.extend(selections)
+    save_state(config, state)
 
 
 def select_host(
@@ -48,16 +69,20 @@ def select_host(
     if validation.errors:
         raise KeywharfError("\n".join(validation.errors))
     state = load_state(config)
-    previous = previous_selection(state, server_name, host_names, add=add)
-    enabled = (
-        host_names
-        if host_names is not None
-        else (previous.host_names if previous else [server_name])
-    )
+    if host_names is None:
+        if add:
+            raise KeywharfError("--add requires at least one explicit --name.")
+        existing = state.for_server(server_name)
+        if len(existing) > 1:
+            raise KeywharfError(
+                f"Multiple selections for '{server_name}'. Specify the complete --name set "
+                "of one group, or use --add with a new name."
+            )
+        host_names = existing[0].host_names if existing else [server_name]
     try:
         selection = SelectedHostState(
             server_name=server_name,
-            host_names=enabled,
+            host_names=host_names,
             endpoint_name=endpoint_name,
             authentication_name=authentication_name,
         )

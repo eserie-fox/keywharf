@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+## 1.2.0 (prepared)
+
+- Rebuild one server's complete set of connections with interactive `select`. Choose names
+  in groups and confirm any omitted names before one state write.
 - Enable multiple independent SSH blocks for one server with `select --add --name`. Remove
   a single SSH name with `deselect <server> --name`. Share common keys and reject target conflicts.
-- **Breaking**. `local show --json` always returns a `blocks` array. Workspaces require v2 state
+- `local show --json` now always returns a `blocks` array. Workspaces require v2 state
   and explicit block ownership. See [upgrade notes](docs/configuration.md#state-upgrade-and-coordinated-rollout).
 
 ## 1.1.1 (2026-10-25)
