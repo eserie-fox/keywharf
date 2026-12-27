@@ -44,7 +44,6 @@ def setup(tmp_path):
         [
             {
                 "ServerName": "node",
-                "Aliases": ["dev", "alternate", "audit"],
                 "Endpoint": [
                     {"EndPointName": "first", "HostName": "192.0.2.10", "Port": 22},
                     {"EndPointName": "second", "HostName": "192.0.2.20", "Port": 2200},
@@ -176,7 +175,7 @@ def test_actual_ssh_resolves_each_name_without_network(setup):
         ("select", "node"),
         ("select", "node", "--name", "dev"),
         ("select", "node", "--add", "--name", "dev"),
-        ("select", "node", "--add", "--name", "missing"),
+        ("select", "node", "--add", "--name", "bad*"),
         ("select", "node", "--name", "dev", "--name", "alternate"),
         ("select", "node", "--add", "--name", "alternate", "--name", "audit"),
     ],
@@ -263,7 +262,7 @@ def test_reselect_replaces_only_one_owner_and_preserves_shared_options(setup):
     config, cli = setup
     repo = config.host_repo_path / "config.json"
     definitions = read_json(repo)
-    peer = {**definitions[0], "ServerName": "other", "Aliases": []}
+    peer = {**definitions[0], "ServerName": "other"}
     write_json(repo, [*definitions, peer])
     cli("select", "other", "--endpoint", "second", "--auth", "bob")
     cli(*ADD)
@@ -298,7 +297,7 @@ def test_reselect_replaces_only_one_owner_and_preserves_shared_options(setup):
     "invalid",
     [
         SelectedHostState("node", ["dev"], "second", "bob"),
-        SelectedHostState("node", ["missing"], "second", "bob"),
+        SelectedHostState("node", ["DEV"], "second", "bob"),
         SelectedHostState("node", ["audit"], "missing", "bob"),
         SelectedHostState("node", ["audit"], "second", "missing"),
         SelectedHostState("other", ["audit"], "second", "bob"),
@@ -323,13 +322,32 @@ def test_reselection_rejects_stale_snapshot(setup):
     assert config.state_path.read_bytes() == before
 
 
-def test_reselect_can_remove_an_alias_that_no_longer_exists(setup):
-    config, _ = setup
+def test_arbitrary_names_do_not_select_or_constrain_an_endpoint(setup):
+    config, cli = setup
+    repo = config.host_repo_path / "config.json"
+    before = repo.read_bytes()
+    replace_groups(
+        config,
+        [
+            SelectedHostState("node", ["console", "work-frp"], "first", "bob"),
+            SelectedHostState("node", ["direct"], "second", "alice"),
+        ],
+    )
+    cli("apply")
+    blocks = parse_ssh_config(config.managed_config_path.read_text())
+    assert {tuple(h.host_names): (h.endpoint.port, h.authentication.user) for h in blocks} == {
+        ("console", "work-frp"): (22, "bob"),
+        ("direct",): (2200, "alice"),
+    }
+    assert repo.read_bytes() == before
+    assert validate_workspace(config).ok
+
+
+def test_local_names_are_unique_across_selected_hosts(setup):
+    config, cli = setup
     repo = config.host_repo_path / "config.json"
     definitions = read_json(repo)
-    definitions[0]["Aliases"].remove("dev")
-    write_json(repo, definitions)
-    chosen = SelectedHostState("node", ["node"], "first", "alice")
-    replace_groups(config, [chosen])
-    assert load_state(config).for_server("node") == [chosen]
-    assert validate_workspace(config).ok
+    write_json(repo, [*definitions, {**definitions[0], "ServerName": "peer"}])
+    before = config.state_path.read_bytes()
+    cli("select", "peer", "--name", "DEV", "--endpoint", "first", "--auth", "bob", ok=False)
+    assert config.state_path.read_bytes() == before

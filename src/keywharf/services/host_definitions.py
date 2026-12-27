@@ -122,40 +122,36 @@ def validate_host_namespace(host_definitions: Sequence[HostDefinition]) -> list[
     seen: dict[str, str] = {}
     for host in host_definitions:
         try:
-            host.validate_names()
+            host.validate_server_name()
         except ValueError as exc:
             errors.append(str(exc))
             continue
         if not host.server_name:
             errors.append("Host repo entry is missing ServerName.")
             continue
-        for name in [host.server_name, *host.aliases]:
-            folded = name.casefold()
-            if folded in seen:
-                errors.append(
-                    f"Duplicate SSH name '{name}' in host repo namespace "
-                    f"(ServerName '{host.server_name}' conflicts with '{seen[folded]}')."
-                )
-            else:
-                seen[folded] = host.server_name
+        folded = host.server_name.casefold()
+        if folded in seen:
+            errors.append(
+                f"Duplicate SSH name '{host.server_name}' in host repo namespace "
+                f"(conflicts with '{seen[folded]}')."
+            )
+        else:
+            seen[folded] = host.server_name
     return errors
 
 
-def resolve_host_names(host: HostDefinition, host_names: object) -> list[str]:
+def resolve_host_names(
+    host_definitions: dict[str, HostDefinition], server_name: str, host_names: object
+) -> list[str]:
+    """A local SSH name is free unless reserved by another canonical host."""
     try:
-        host.validate_names()
-        names = normalize_host_names(host.server_name or "", host_names)
+        names = normalize_host_names(server_name, host_names)
     except ValueError as exc:
         raise KeywharfError(str(exc)) from exc
-    available = [host.server_name, *host.aliases]
-    missing = [name for name in names if name not in available]
-    if missing:
-        raise KeywharfError(
-            f"Host '{host.server_name}' no longer declares selected SSH names: "
-            f"{', '.join(missing)}. Replace them explicitly with "
-            f"'keywharf select {host.server_name} --name <declared-name>' "
-            "(repeat --name for each enabled name; include --endpoint/--auth as needed)."
-        )
+    reserved = {name.casefold() for name in host_definitions if name != server_name}
+    for name in names:
+        if name.casefold() in reserved:
+            raise KeywharfError(f"SSH name '{name}' is another host's ServerName.")
     return names
 
 
@@ -235,7 +231,7 @@ def validate_selection(
         return [f"Selected host '{selection.server_name}' is not present in the host repo."]
 
     try:
-        resolve_host_names(host_definition, selection.host_names)
+        resolve_host_names(host_definitions, selection.server_name, selection.host_names)
     except KeywharfError as exc:
         return [str(exc)]
 
@@ -301,7 +297,7 @@ def build_host_config_from_selection(
             host_definition=resolved.host_definition,
             endpoint_id=resolved.endpoint_index,
             auth_id=resolved.authentication_index,
-            host_names=resolve_host_names(resolved.host_definition, selection.host_names),
+            host_names=selection.host_names,
         )
     )
     return resolved, host_config

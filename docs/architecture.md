@@ -92,21 +92,18 @@ stashes, resets, cleans, or changes remotes.
 
 ## Canonical Identity and Enabled Names
 
-`HostDefinition.server_name` owns a host and its managed keys. `aliases` declares available
-SSH names. `SelectedHostState.host_names` is a required explicit subset; `SSHHostConfig` carries
-both `server_name` and `host_names` structurally. Never infer canonical identity from the first
-emitted name, human comments, key filenames, or overlap with current selections.
+`HostDefinition.server_name` owns a host and its managed keys. The shared definition describes
+endpoints and authentication options. Each client chooses local `host_names` after picking an
+endpoint and authentication. Names do not affect host search, connection choice or ownership.
 
-The domain validates literal names, strict lists, and deterministic enabled-set ordering. Services
-validate the case-insensitive repository namespace before resolution or writes, including unselected
-shells. Completeness remains separate: `validate` checks all definitions; render/apply require
-selected definitions to be complete. CRUD preserves shared arrays and aliases on unrelated edits.
+The domain validates literal names and deterministic ordering. Services check case-insensitive
+canonical identity across the repo, including unselected shells. Local names cannot shadow another
+server's canonical name. `validate` checks all definitions for completeness. Render and apply
+require only selected definitions to be complete.
 
-The shared definition has independent lists of names, endpoints, and authentication options.
-Only a client's selection associates a group of names with an endpoint and authentication.
-Interactive selection collects new groups from the definition. Previous choices provide removal
-warnings and a check for state changes during prompting. The service verifies the complete set
-and replaces that owner's rows together. It leaves other owners and managed artifacts alone.
+Interactive selection collects complete groups. Previous choices provide removal warnings
+and a check for state changes during prompting. The service verifies the complete set and
+replaces one owner's rows together. It leaves other owners and managed artifacts alone.
 
 Each flat v2 state entry describes one desired block. A canonical owner can repeat. An enabled SSH
 name can belong to only one block. State and managed fragments both enforce this invariant. Every
@@ -122,16 +119,11 @@ fragment, then cleans stale keys. Empty-state protection and `--allow-empty` sti
 
 ## Host Discovery Boundary
 
-`select` first resolves a query into one canonical `ServerName`, then runs the existing enabled-name,
-endpoint, authentication, validation, and state-write procedure. Search input is never persisted or
-used for ownership. Resolving a query does not enable an alias, infer an endpoint from a matching
-address, or repair stale selections. Other management commands and state resolution stay canonical.
-
-`services/host_search.py` is a pure search over the validated canonical definition map. For each
-host it finds the best matching tier: exact declared name, exact endpoint hostname, then all
-substring matches across names/hostnames. The CLI guide defines the full matching contract. Search
-returns canonical spelling, with one candidate per host in stable name order. Endpoint addresses
-need not be unique; declared names retain the existing case-insensitive namespace constraint.
+`select` resolves a query into one canonical `ServerName` before choosing connections.
+`services/host_search.py` searches exact canonical names first, then exact endpoint hostnames,
+then substrings in either field. The result includes each candidate once in stable name order.
+Local names are private to the client's SSH configuration. Search never chooses an endpoint.
+Other management commands and state resolution use canonical identifiers.
 
 The CLI owns zero/one/many candidate handling: report no match, accept one candidate, or prompt for
 one host using the existing numbered-choice helper. Without a terminal, ambiguity reports candidates

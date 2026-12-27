@@ -112,8 +112,6 @@ def _render_status_detail(item: LocalHostStatus) -> None:
     if item.selection is not None:
         console.print(f"Selection: {selection_summary(item.selection)}")
     if item.resolved_selection is not None:
-        aliases = item.resolved_selection.host_definition.aliases
-        console.print(f"Available aliases: {', '.join(aliases) or '-'}")
         endpoint_name = item.resolved_selection.endpoint.name or "<single>"
         auth_name = item.resolved_selection.authentication.name or "<single>"
         console.print(f"Resolved endpoint: {endpoint_name}")

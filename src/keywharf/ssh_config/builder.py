@@ -38,7 +38,7 @@ class SSHHostConfigChoice:
 
 def build_host_config(choice: SSHHostConfigChoice) -> SSHHostConfig:
     host = choice.host_definition
-    host.validate_names()
+    host.validate_server_name()
     if not host.server_name:
         raise KeywharfError("Host definition is missing ServerName")
     if not host.endpoints:
@@ -57,10 +57,6 @@ def build_host_config(choice: SSHHostConfigChoice) -> SSHHostConfig:
             f"Valid range: {valid_range}."
         )
 
-    if choice.host_names is not None and any(
-        name not in [host.server_name, *host.aliases] for name in choice.host_names
-    ):
-        raise KeywharfError("Enabled SSH names must be declared by the definition")
     endpoint = host.endpoints[choice.endpoint_id]
     auth = host.authentication[choice.auth_id]
 

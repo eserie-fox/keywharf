@@ -290,30 +290,31 @@ class HostExtraConfig:
 @dataclass(slots=True)
 class HostDefinition:
     server_name: str | None = None
-    aliases: list[str] = field(default_factory=list)
     comment: str | None = None
     endpoints: list[HostEndpointOption] = field(default_factory=list)
     authentication: list[HostAuthenticationOption] = field(default_factory=list)
     extra_config: list[HostExtraConfig] = field(default_factory=list)
 
-    def validate_names(self) -> None:
+    # Preserve unmanaged repository metadata across edits without exposing it to clients.
+    unmanaged_fields: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def validate_server_name(self) -> None:
         if self.server_name is not None:
             validate_ssh_name(self.server_name)
-        validate_name_list(self.aliases, label="Aliases")
-        if self.server_name is not None and any(
-            name.casefold() == self.server_name.casefold() for name in self.aliases
-        ):
-            raise ValueError("Aliases must not repeat ServerName")
 
     def __post_init__(self) -> None:
-        self.validate_names()
+        self.validate_server_name()
         self.comment = normalize_comment(self.comment)
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> HostDefinition:
         return cls(
             server_name=payload.get("ServerName"),
-            aliases=payload.get("Aliases", []),
+            unmanaged_fields={
+                key: value
+                for key, value in payload.items()
+                if key not in {"ServerName", "Comment", "Endpoint", "Authentication", "ExtraConfig"}
+            },
             comment=normalize_comment(payload.get("Comment")),
             endpoints=[HostEndpointOption.from_dict(item) for item in payload.get("Endpoint", [])],
             authentication=[
@@ -327,11 +328,9 @@ class HostDefinition:
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {}
-        self.validate_names()
+        self.validate_server_name()
         if self.server_name is not None:
             payload["ServerName"] = self.server_name
-        if self.aliases:
-            payload["Aliases"] = list(self.aliases)
         comment = normalize_comment(self.comment)
         if comment is not None:
             payload["Comment"] = comment

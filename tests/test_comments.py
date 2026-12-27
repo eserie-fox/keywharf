@@ -65,7 +65,6 @@ def comment_payload(host, location):
 def definition():
     return {
         "ServerName": SERVER,
-        "Aliases": ["dev", "work"],
         "Endpoint": [{"EndPointName": "direct", "HostName": "192.0.2.10", "Port": 22}],
         "Authentication": [
             {

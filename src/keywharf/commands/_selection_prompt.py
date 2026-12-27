@@ -36,11 +36,10 @@ def complete_host_selector(host_definitions: dict[str, HostDefinition], *, query
     typer.echo(f"Select host matching {query!r}:")
     for index, server_name in enumerate(candidates, start=1):
         host = host_definitions[server_name]
-        aliases = ", ".join(host.aliases) or "-"
         hostnames = (
             ", ".join(dict.fromkeys(e.hostname for e in host.endpoints if e.hostname)) or "-"
         )
-        typer.echo(f"{index}. {server_name} | aliases={aliases} | hostnames={hostnames}")
+        typer.echo(f"{index}. {server_name} | hostnames={hostnames}")
     return candidates[_prompt_choice("host", len(candidates)) - 1]
 
 
@@ -52,41 +51,31 @@ def prompt_selections(
     authentication_name: str | None,
 ) -> list[SelectedHostState]:
     """Collect complete groups without making any changes while prompting."""
-    host = host_definitions[server_name]
-    available = dict(enumerate([server_name, *host.aliases], start=1))
     groups: list[SelectedHostState] = []
-    while available:
-        names = _choose_group(host, available) if host.aliases else [server_name]
-        if not names:
-            break
+    used: set[str] = set()
+    while True:
         endpoint, auth = complete_selection_names(
             host_definitions,
             server_name=server_name,
             endpoint_name=endpoint_name,
             authentication_name=authentication_name,
         )
+        while True:
+            answer = typer.prompt(
+                "Local SSH names (space separated)", default=server_name if not groups else None
+            )
+            try:
+                names = resolve_host_names(host_definitions, server_name, answer.split())
+                repeated = [name for name in names if name.casefold() in used]
+                if repeated:
+                    raise KeywharfError(f"Already assigned: {', '.join(repeated)}")
+                break
+            except KeywharfError as exc:
+                typer.echo(f"Error: {exc}", err=True)
         groups.append(SelectedHostState(server_name, names, endpoint, auth))
-        available = {index: name for index, name in available.items() if name not in names}
-    return groups
-
-
-def _choose_group(host: HostDefinition, available: dict[int, str]) -> list[str]:
-    typer.echo("Choose names for one connection. You can add another group before saving.")
-    for index, name in available.items():
-        typer.echo(f"{index}. {name}")
-    while True:
-        answer = typer.prompt(
-            "Numbers separated by commas (Enter to finish)", default="", show_default=False
-        )
-        if not answer.strip():
-            return []
-        try:
-            indices = [int(part.strip()) for part in answer.split(",")]
-            if any(index not in available for index in indices):
-                raise ValueError("Choose only available SSH names.")
-            return resolve_host_names(host, [available[index] for index in indices])
-        except (ValueError, KeywharfError) as exc:
-            typer.echo(f"Error: {exc}", err=True)
+        used.update(name.casefold() for name in names)
+        if not typer.confirm("Add another connection?", default=False):
+            return groups
 
 
 def complete_selection_names(

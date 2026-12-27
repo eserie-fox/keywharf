@@ -43,24 +43,19 @@ keywharf --workspace {{ workspace_root }} install-include
 
 `select` still accepts explicit `--endpoint` and `--auth` stable names. If one side has a single candidate, it is selected automatically. If one side has multiple candidates, `select` prompts in an interactive terminal and fails fast in noninteractive environments until you pass the stable name explicitly. Local state keeps name-based selectors; singleton selections may leave `endpoint_name` or `authentication_name` as `null`.
 
-`select <query>` finds a host by case-insensitive server name, alias, or endpoint hostname. Exact declared names win over exact endpoint hostnames, followed by all substring matches. Ambiguous queries prompt in a terminal or fail with canonical candidates in scripts. Discovery does not enable SSH names or choose an endpoint; use `--name` and `--endpoint` as needed. Other management commands require canonical `ServerName`.
+`select <query>` searches canonical server names and endpoint hostnames, ignoring case.
+Exact names win over exact hostnames, followed by substring matches. Ambiguous queries prompt
+in a terminal or fail in scripts. Other management commands require canonical `ServerName`.
 
 Hosts may exist as shells before they are usable. `validate` reports every host that is still missing endpoint options, authentication options, or both. `render` and `apply` only require selected hosts to be complete.
 
-Optional shared `Aliases` declare available SSH names for each canonical `ServerName`:
+In a terminal, run `keywharf --workspace {{ workspace_root }} select demo-node-01`. Choose
+an endpoint and authentication, then enter local SSH names separated by spaces. The first
+connection defaults to the canonical name. Add another connection if needed. Confirm any
+omitted names before saving the new set. Names live only in this client's state.
 
-```bash
-keywharf --workspace {{ workspace_root }} repo host update demo-node-01 --alias dev --alias work
-keywharf --workspace {{ workspace_root }} select demo-node-01 --name demo-node-01 --name dev
-```
-
-In a terminal, `keywharf --workspace {{ workspace_root }} select demo-node-01` lets you choose
-all the connections to keep. Pick one or more names per connection, then its endpoint and
-authentication. Continue with the remaining names or press Enter to finish. Confirm any removals.
-Only this server's local selections change. Names in the shared repo have no fixed endpoint.
-
-To add a block explicitly, use a disjoint set of declared names. For example, after defining a
-`second` endpoint and a `developer` authentication, run the following commands.
+To add a block explicitly after defining a `second` endpoint and `developer` authentication,
+use a new local name.
 
 ```bash
 keywharf --workspace {{ workspace_root }} select demo-node-01 --add --name work --endpoint second --auth developer

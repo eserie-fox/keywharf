@@ -70,19 +70,19 @@ If the manager config lives outside the default workspace root, use `--config <p
 
 ## Canonical Identity and SSH Names
 
-Each `ServerName` owns a host definition and its keys. The host repo lists available SSH names,
-endpoints and authentication options independently. Each client combines them locally.
+Each `ServerName` owns a host definition and its keys. The host repo provides endpoints and
+authentication options. Each client assigns its own SSH names to the connections it chooses.
 
-In a terminal, run `keywharf select demo-node-01`. Choose one or more names for a connection,
-then choose its endpoint and authentication. Repeat for another group or press Enter to finish.
-This replaces that server's entire local selection. If any names would be removed, review the
-list and confirm. Run `keywharf apply` when ready to update SSH.
+Run `keywharf select demo-node-01` in a terminal. Choose an endpoint and authentication, then
+type one or more SSH names separated by spaces. Press Enter to use the canonical name for the
+first connection. Add another connection if needed. This replaces that server's local selections.
+Keywharf asks before removing omitted names. Run `keywharf apply` to update SSH.
 
 The following explicit commands make `ssh dev` and `ssh alternate` available together in an
 initialized workspace. These flags also work in scripts.
 
 ```bash
-keywharf repo host add demo-node-01 --alias dev --alias alternate
+keywharf repo host add demo-node-01
 keywharf repo host endpoint add demo-node-01 direct --hostname 192.0.2.10 --port 22
 keywharf repo host endpoint add demo-node-01 second --hostname 192.0.2.20 --port 2200
 keywharf repo host auth add demo-node-01 developer --user developer
@@ -97,9 +97,9 @@ address on port 2200. SSH chooses the block by name. Keywharf never probes the n
 endpoints. To retire only the second name, run `keywharf deselect demo-node-01 --name alternate`
 and review `keywharf render` before applying again.
 
-`select <query>` finds a host by canonical name, alias, or endpoint hostname. Discovery alone never
+`select <query>` finds a host by canonical name or endpoint hostname. Discovery alone never
 enables names or chooses an endpoint. Other management commands use the canonical name.
-See [selection rules](docs/cli.md#selecting-ssh-names-and-editing-aliases) and
+See [selection rules](docs/cli.md#selecting-local-ssh-names) and
 [workspace requirements](docs/configuration.md#state-upgrade-and-coordinated-rollout) before
 upgrading an existing workspace.
 
@@ -178,7 +178,7 @@ These commands do not commit, push, run `git init`, or mutate git metadata. They
 
 Design rules:
 
-- `repo host add` creates a host shell and may set its comment and aliases
+- `repo host add` creates a host shell and may set its comment
 - `repo host endpoint ...` manages named endpoint options with `HostName`, optional `Port`, and optional comment
 - `repo host auth ...` manages named authentication options with optional `User`, optional `IdentityFile`, and optional comment
 - `select` writes name-based endpoint/authentication selectors into local state; singleton selections may leave those fields `null`

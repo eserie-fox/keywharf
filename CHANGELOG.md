@@ -4,8 +4,10 @@
 
 ## 1.2.0 (prepared)
 
-- Rebuild one server's complete set of connections with interactive `select`. Choose names
-  in groups and confirm any omitted names before one state write.
+- Keep SSH names on the client. Choose endpoint and authentication first, then type local names.
+  Confirm any omitted names before replacing that server's selections in one write.
+- Retire shared `Aliases` and the host editing flags `--alias` and `--clear-aliases`.
+  Host search uses canonical server names and endpoint hostnames.
 - Enable multiple independent SSH blocks for one server with `select --add --name`. Remove
   a single SSH name with `deselect <server> --name`. Share common keys and reject target conflicts.
 - `local show --json` now always returns a `blocks` array. Workspaces require v2 state

@@ -29,7 +29,7 @@ def register(app: typer.Typer) -> None:
     def select_command(
         ctx: typer.Context,
         server_name: str = typer.Argument(
-            ..., help="Host query: ServerName, alias, or endpoint hostname (exact or partial)."
+            ..., help="Search ServerName or endpoint hostname by full or partial match."
         ),
         endpoint: str | None = typer.Option(
             None,
@@ -48,9 +48,7 @@ def register(app: typer.Typer) -> None:
             ),
         ),
         names: list[str] | None = typer.Option(
-            None,
-            "--name",
-            help="Enable a literal SSH name. Repeat for every name in the selection.",
+            None, "--name", help="Set a local SSH name. Repeat for each name in this group."
         ),
         add: bool = typer.Option(
             False, "--add", help="Add a separate selection with new --name values."
@@ -98,8 +96,6 @@ def register(app: typer.Typer) -> None:
                     default=False,
                     abort=True,
                 )
-            elif not selections:
-                return
             replace_host_selections(
                 config,
                 host_definitions,

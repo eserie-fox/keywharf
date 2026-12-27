@@ -115,12 +115,11 @@ The v2 file has one row per selected SSH block. Two rows may refer to the same h
 }
 ```
 
-- Each entry has a canonical `server_name` and a nonempty list of declared `host_names`.
-- Enabled names are unique across blocks, ignoring case. Match declared spelling exactly. Within
+- Each entry has a canonical `server_name` and a nonempty list of client-chosen `host_names`.
+- Enabled names are unique across blocks, ignoring case. Respect other hosts’ canonical names. Within
   a block the canonical name comes first if selected, followed by aliases sorted case-insensitively.
 - All names in one block use that block's endpoint and authentication. All blocks for a host share
   its managed-key directory. A shared key is copied once. Use distinct basenames for different keys.
-- adding a shared alias never enables it on an existing client
 - Reselect the host in a terminal to replace stale names, or use `deselect <server> --name <name>`.
 - selectors are name-based, not index-based
 - `endpoint_name` and `authentication_name` are optional name-based selector fields
@@ -134,9 +133,8 @@ The host repo still uses `config.json` in the repo root. With the default config
 Validation rules:
 
 - `ServerName` must be present and unique; it remains the management identifier
-- optional `Aliases` defaults to `[]`; an explicit value must be a list of strings, never `null`
-- canonical names and aliases share one case-insensitive repository namespace, including unselected
-  shells; duplicate aliases and aliases repeating their own canonical name are errors
+- canonical names are unique across the entire repository, including unselected shells,
+  ignoring case. Each client chooses its own SSH names using the same literal syntax.
 - spelling is preserved: names such as `Demo_NODE-01.test` are valid
 - literal names start with an ASCII letter, digit, or underscore and contain only ASCII letters,
   digits, underscores, hyphens, and dots; trailing dots and Windows device names are rejected
@@ -161,7 +159,7 @@ Validation rules:
 
 Current edit boundary:
 
-- host shells support `Comment` and `Aliases`
+- host shells support `Comment`
 - endpoints support stable `EndPointName`, `HostName`, optional `Port`, and optional `Comment`
 - authentication options support stable `AuthenticationName`, optional `User`, optional `IdentityFile`, and optional `Comment`
 - `repo host add` creates a host shell only
@@ -210,12 +208,11 @@ Current `.j2` usage includes:
 
 Manager config and state files remain structured JSON writes, not template-rendered text.
 
-## Shared Aliases and Explicit Selection
+## Local names for a shared definition
 
 ```json
 {
   "ServerName": "demo-node-01",
-  "Aliases": ["dev", "work"],
   "Endpoint": [
     {"EndPointName": "direct", "HostName": "demo-node-01.example.invalid", "Port": 22}
   ],
@@ -246,6 +243,11 @@ owner must use identical owner spelling and disjoint SSH names.
 
 ## State Upgrade and Coordinated Rollout
 
+Shared `Aliases` no longer control local name selection or host search. Existing `host_names`
+in v2 state remain valid without a shared list. Repository edits retain unknown top-level host
+metadata, including old `Aliases`, without using it. After upgrading all clients, you may remove
+that field from the shared file. New definitions omit it.
+
 Use v2 state with explicit `host_names` and a managed fragment with `# keywharf-owner:` on each
 block. Standard single-selection workspaces from 1.1.1 already have this structure. Upgrade every
 client sharing the same state before adding a second group. Older clients reject repeated owners.
@@ -259,8 +261,8 @@ Only `select` and `deselect` change selections. `apply` materializes the desired
 to a client that requires single selections, remove additional groups and apply with the newer
 client first, or restore the matching backups together.
 
-Renaming `ServerName` changes the management identifier and canonical key directory. Keeping the
-old name in `Aliases` does not repair old `server_name` references. Clients must explicitly deselect
+Renaming `ServerName` changes the management identifier and canonical key directory. Choosing the
+old name locally does not repair old `server_name` references. Clients must explicitly deselect
 the old identifier, select the new definition with valid names and connection choices, then apply.
 Private node renames, endpoint-label normalization, and client file migration require a separate
 coordinated change using those actual files.
